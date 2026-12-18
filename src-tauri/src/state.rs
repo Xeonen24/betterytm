@@ -1,0 +1,82 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetMode {
+  Tray,
+  Pill,
+}
+
+impl Default for WidgetMode {
+  fn default() -> Self {
+    Self::Tray
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerState {
+  pub video_id: String,
+  pub title: String,
+  pub artist: String,
+  pub album: String,
+  pub artwork_url: String,
+  pub is_playing: bool,
+  pub current_time: f64,
+  pub duration: f64,
+  pub volume: f64,
+  pub is_muted: bool,
+  pub like_status: String,
+  pub repeat_mode: String,
+  pub shuffle_enabled: bool,
+  pub is_signed_in: bool,
+  pub engine_ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InnertubeReport {
+  pub endpoint: String,
+  pub request_tag: String,
+  pub browse_id: Option<String>,
+  pub query: Option<String>,
+  pub payload: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtmControlAction {
+  #[serde(rename = "type")]
+  pub action_type: String,
+  pub seconds: Option<f64>,
+  pub volume: Option<f64>,
+  pub video_id: Option<String>,
+  pub playlist_id: Option<String>,
+  pub params: Option<String>,
+  pub index: Option<usize>,
+  pub query: Option<String>,
+  pub browse_id: Option<String>,
+  pub request_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSnapshot {
+  pub player_state: PlayerState,
+  pub innertube_cache: HashMap<String, InnertubeReport>,
+  pub ytm_window_visible: bool,
+  pub widget_mode: WidgetMode,
+  pub widget_visible: bool,
+}
+
+#[derive(Default)]
+pub struct AppState {
+  pub player_state: PlayerState,
+  pub innertube_cache: HashMap<String, InnertubeReport>,
+  pub ytm_window_visible: bool,
+  pub widget_mode: WidgetMode,
+  pub widget_visible: bool,
+  pub last_taskbar_playing: Option<bool>,
+}

@@ -1,0 +1,108 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppSnapshot,
+  InnertubeReport,
+  PlayerState,
+  WidgetMode,
+  YtmControlAction,
+} from "../types/player";
+
+export async function sendYtmControl(action: YtmControlAction): Promise<void> {
+  try {
+    await invoke("ytm_control", { action });
+  } catch (error) {
+    console.error("ytm_control failed:", error);
+  }
+}
+
+export async function toggleYtmWindow(visible?: boolean): Promise<boolean> {
+  try {
+    return await invoke<boolean>("ytm_toggle_window", {
+      visible: typeof visible === "boolean" ? visible : null,
+    });
+  } catch (error) {
+    console.error("ytm_toggle_window failed:", error);
+    return false;
+  }
+}
+
+export async function toggleWidgetMode(
+  mode?: WidgetMode,
+  visible?: boolean
+): Promise<boolean> {
+  try {
+    return await invoke<boolean>("widget_toggle_mode", {
+      mode: mode ?? null,
+      visible: typeof visible === "boolean" ? visible : null,
+    });
+  } catch (error) {
+    console.error("widget_toggle_mode failed:", error);
+    return false;
+  }
+}
+
+export async function hideWidgetWindow(): Promise<void> {
+  try {
+    await invoke("widget_hide");
+  } catch (error) {
+    console.error("widget_hide failed:", error);
+  }
+}
+
+export async function showMainWindow(): Promise<void> {
+  try {
+    await invoke("main_show");
+  } catch (error) {
+    console.error("main_show failed:", error);
+  }
+}
+
+export async function fetchInitialAppSnapshot(): Promise<AppSnapshot | null> {
+  try {
+    return await invoke<AppSnapshot>("ytm_get_state");
+  } catch (error) {
+    console.error("ytm_get_state failed:", error);
+    return null;
+  }
+}
+
+export async function subscribePlayerState(
+  handler: (state: PlayerState) => void
+): Promise<UnlistenFn> {
+  return listen<PlayerState>("ytm-state", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeInnertube(
+  handler: (report: InnertubeReport) => void
+): Promise<UnlistenFn> {
+  return listen<InnertubeReport>("ytm-innertube", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeYtmWindowVisibility(
+  handler: (visible: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("ytm-window-visibility", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeWidgetMode(
+  handler: (mode: WidgetMode) => void
+): Promise<UnlistenFn> {
+  return listen<WidgetMode>("widget-mode", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeWidgetVisibility(
+  handler: (visible: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("widget-visibility", (event) => {
+    handler(event.payload);
+  });
+}

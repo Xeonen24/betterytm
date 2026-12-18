@@ -1,0 +1,166 @@
+import React, { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Disc3,
+  ExternalLink,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Moon,
+  PictureInPicture2,
+  Sun,
+  X,
+} from "lucide-react";
+
+interface TitleBarProps {
+  isDarkMode: boolean;
+  onToggleDarkMode: () => void;
+  isSignedIn: boolean;
+  engineReady: boolean;
+  ytmWindowVisible: boolean;
+  onToggleYtmWindow: () => void;
+  widgetVisible: boolean;
+  onToggleMiniPill: () => void;
+}
+
+const TitleBar: React.FC<TitleBarProps> = (props) => {
+  const {
+    isDarkMode,
+    onToggleDarkMode,
+    isSignedIn,
+    engineReady,
+    ytmWindowVisible,
+    onToggleYtmWindow,
+    widgetVisible,
+    onToggleMiniPill,
+  } = props;
+
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    const appWindow = getCurrentWindow();
+
+    const syncMaximized = async () => {
+      try {
+        const maximized = await appWindow.isMaximized();
+        if (active) setIsMaximized(maximized);
+      } catch (_error) {
+        // Ignore in non-Tauri browser preview
+      }
+    };
+
+    syncMaximized();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleMinimize = async () => {
+    try {
+      await getCurrentWindow().minimize();
+    } catch (_error) {
+      // Ignore outside Tauri
+    }
+  };
+
+  const handleToggleMaximize = async () => {
+    try {
+      const appWindow = getCurrentWindow();
+      await appWindow.toggleMaximize();
+      const maximized = await appWindow.isMaximized();
+      setIsMaximized(maximized);
+    } catch (_error) {
+      // Ignore outside Tauri
+    }
+  };
+
+  const handleClose = async () => {
+    try {
+      await getCurrentWindow().close();
+    } catch (_error) {
+      // Ignore outside Tauri
+    }
+  };
+
+  return (
+    <header
+      data-tauri-drag-region
+      className="flex h-[46px] shrink-0 items-center justify-between border-b border-outline-variant/40 bg-surface-container-lowest px-[14px]"
+    >
+      <div data-tauri-drag-region className="flex items-center gap-[10px]">
+        <div className="flex h-[28px] w-[28px] items-center justify-center rounded-[10px] bg-primary-container text-on-primary-container">
+          <Disc3 className="h-[16px] w-[16px]" />
+        </div>
+        <span data-tauri-drag-region className="text-[14px] font-bold tracking-tight text-on-surface">
+          BetterYTM
+        </span>
+        <span className="rounded-full bg-surface-container-high px-[8px] py-[2px] text-[11px] font-medium text-on-surface-variant">
+          {engineReady ? (isSignedIn ? "Signed In" : "Guest Engine") : "Starting Engine"}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-[6px]">
+        <button
+          type="button"
+          onClick={onToggleMiniPill}
+          className={
+            widgetVisible
+              ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-primary-container px-[12px] text-[12px] font-semibold text-on-primary-container transition-opacity hover:opacity-90"
+              : "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[12px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
+          }
+        >
+          <PictureInPicture2 className="h-[13px] w-[13px]" />
+          <span>{widgetVisible ? "Hide Pill" : "Mini Pill"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleYtmWindow}
+          className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-secondary-container px-[12px] text-[12px] font-semibold text-on-secondary-container transition-opacity hover:opacity-90"
+        >
+          <ExternalLink className="h-[13px] w-[13px]" />
+          <span>{ytmWindowVisible ? "Hide Engine" : isSignedIn ? "Engine / Account" : "Sign In"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleDarkMode}
+          aria-label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
+          className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+        >
+          {isDarkMode ? <Sun className="h-[15px] w-[15px]" /> : <Moon className="h-[15px] w-[15px]" />}
+        </button>
+
+        <div className="ml-[4px] flex items-center gap-[2px]">
+          <button
+            type="button"
+            onClick={handleMinimize}
+            aria-label="Minimize"
+            className="flex h-[30px] w-[34px] cursor-pointer items-center justify-center rounded-[10px] text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+          >
+            <Minus className="h-[14px] w-[14px]" />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleMaximize}
+            aria-label={isMaximized ? "Restore" : "Maximize"}
+            className="flex h-[30px] w-[34px] cursor-pointer items-center justify-center rounded-[10px] text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+          >
+            {isMaximized ? <Minimize2 className="h-[13px] w-[13px]" /> : <Maximize2 className="h-[13px] w-[13px]" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="flex h-[30px] w-[34px] cursor-pointer items-center justify-center rounded-[10px] text-on-surface-variant transition-colors hover:bg-error hover:text-on-error"
+          >
+            <X className="h-[15px] w-[15px]" />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+};
+
+export default TitleBar;

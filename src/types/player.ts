@@ -1,0 +1,144 @@
+export type LikeStatus = "LIKE" | "DISLIKE" | "INDIFFERENT";
+export type RepeatMode = "NONE" | "ALL" | "ONE";
+export type NavigationTab = "player" | "home" | "search" | "library";
+export type WidgetMode = "tray" | "pill";
+
+export interface PlayerState {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string;
+  artworkUrl: string;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  isMuted: boolean;
+  likeStatus: LikeStatus | string;
+  repeatMode: RepeatMode | string;
+  shuffleEnabled: boolean;
+  isSignedIn: boolean;
+  engineReady: boolean;
+}
+
+export interface InnertubeReport {
+  endpoint: string;
+  requestTag: string;
+  browseId: string | null;
+  query: string | null;
+  payload: unknown;
+}
+
+export interface AppSnapshot {
+  playerState: PlayerState;
+  innertubeCache: Record<string, InnertubeReport>;
+  ytmWindowVisible: boolean;
+  widgetMode: WidgetMode;
+  widgetVisible: boolean;
+}
+
+export interface QueueItem {
+  videoId: string;
+  playlistId: string | null;
+  title: string;
+  artist: string;
+  durationText: string;
+  artworkUrl: string;
+  selected: boolean;
+  index: number;
+}
+
+export interface LyricsLine {
+  text: string;
+  startMs: number | null;
+}
+
+export interface LyricsData {
+  lines: LyricsLine[];
+  plainText: string;
+  source: string;
+  isSynced: boolean;
+}
+
+export interface SearchResultItem {
+  id: string;
+  kind: "song" | "video" | "album" | "playlist" | "artist";
+  videoId: string | null;
+  playlistId: string | null;
+  browseId: string | null;
+  title: string;
+  subtitle: string;
+  artworkUrl: string;
+  durationText: string;
+}
+
+export interface BrowseCardItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  artworkUrl: string;
+  videoId: string | null;
+  playlistId: string | null;
+  browseId: string | null;
+}
+
+export interface BrowseSection {
+  title: string;
+  items: BrowseCardItem[];
+}
+
+export interface YtmControlAction {
+  type:
+    | "playPause"
+    | "next"
+    | "previous"
+    | "seek"
+    | "setVolume"
+    | "toggleMute"
+    | "toggleRepeat"
+    | "toggleShuffle"
+    | "like"
+    | "dislike"
+    | "playWatch"
+    | "selectQueueIndex"
+    | "search"
+    | "browse";
+  seconds?: number;
+  volume?: number;
+  videoId?: string;
+  playlistId?: string;
+  params?: string;
+  index?: number;
+  query?: string;
+  browseId?: string;
+  requestTag?: string;
+}
+
+export interface DynamicPaletteTokens {
+  primary: string;
+  onPrimary: string;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+  secondary: string;
+  onSecondary: string;
+  secondaryContainer: string;
+  onSecondaryContainer: string;
+  tertiary: string;
+  onTertiary: string;
+  tertiaryContainer: string;
+  onTertiaryContainer: string;
+  surface: string;
+  surfaceDim: string;
+  surfaceBright: string;
+  surfaceContainerLowest: string;
+  surfaceContainerLow: string;
+  surfaceContainer: string;
+  surfaceContainerHigh: string;
+  surfaceContainerHighest: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  outline: string;
+  outlineVariant: string;
+  error: string;
+  onError: string;
+}

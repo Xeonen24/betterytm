@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capabilities for the BetterYTM main and widget windows",
+  "windows": [
+    "main",
+    "widget"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-hide",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "positioner:default",
+    "allow-ytm-control",
+    "allow-ytm-toggle-window",
+    "allow-ytm-get-state",
+    "allow-ytm-navigate",
+    "allow-widget-toggle-mode",
+    "allow-widget-hide",
+    "allow-main-show"
+  ]
+}

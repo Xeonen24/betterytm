@@ -1,0 +1,74 @@
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  --color-primary: var(--md-sys-color-primary, #ffb1ba);
+  --color-on-primary: var(--md-sys-color-on-primary, #670022);
+  --color-primary-container: var(--md-sys-color-primary-container, #8f0e36);
+  --color-on-primary-container: var(--md-sys-color-on-primary-container, #ffd9dd);
+
+  --color-secondary: var(--md-sys-color-secondary, #e5bdc0);
+  --color-on-secondary: var(--md-sys-color-on-secondary, #44292c);
+  --color-secondary-container: var(--md-sys-color-secondary-container, #5c3f42);
+  --color-on-secondary-container: var(--md-sys-color-on-secondary-container, #ffd9dc);
+
+  --color-tertiary: var(--md-sys-color-tertiary, #e8bf90);
+  --color-on-tertiary: var(--md-sys-color-on-tertiary, #442b08);
+  --color-tertiary-container: var(--md-sys-color-tertiary-container, #5d411c);
+  --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container, #ffddb7);
+
+  --color-surface: var(--md-sys-color-surface, #191112);
+  --color-surface-dim: var(--md-sys-color-surface-dim, #191112);
+  --color-surface-bright: var(--md-sys-color-surface-bright, #413738);
+  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest, #140c0d);
+  --color-surface-container-low: var(--md-sys-color-surface-container-low, #22191a);
+  --color-surface-container: var(--md-sys-color-surface-container, #261d1e);
+  --color-surface-container-high: var(--md-sys-color-surface-container-high, #312829);
+  --color-surface-container-highest: var(--md-sys-color-surface-container-highest, #3c3233);
+
+  --color-on-surface: var(--md-sys-color-on-surface, #f0dedf);
+  --color-on-surface-variant: var(--md-sys-color-on-surface-variant, #d6c2c3);
+  --color-outline: var(--md-sys-color-outline, #9f8c8e);
+  --color-outline-variant: var(--md-sys-color-outline-variant, #524344);
+  --color-error: var(--md-sys-color-error, #ffb4ab);
+  --color-on-error: var(--md-sys-color-on-error, #690005);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--color-surface);
+  color: var(--color-on-surface);
+  transition: background-color 420ms ease, color 320ms ease;
+}
+
+html.widget-window,
+html.widget-window body,
+html.widget-window #root {
+  background-color: transparent;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-outline-variant) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-outline-variant);
+  border-radius: 9999px;
+}

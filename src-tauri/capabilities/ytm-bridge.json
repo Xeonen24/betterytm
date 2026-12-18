@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ytm-bridge",
+  "description": "Scoped IPC bridge allowing the hidden YouTube Music engine webview to report playback state and Innertube payloads",
+  "windows": [
+    "ytm"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://music.youtube.com/*"
+    ]
+  },
+  "permissions": [
+    "allow-ytm-report-state",
+    "allow-ytm-report-innertube"
+  ]
+}
