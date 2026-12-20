@@ -1,8 +1,10 @@
 mod lockscreen;
+mod media_keys;
 mod state;
 mod taskbar;
 mod taskbar_dock;
 
+use media_keys::AudioIsolationStatus;
 use state::{AppSnapshot, AppState, InnertubeReport, PlayerState, WidgetMode, YtmControlAction};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -15,7 +17,7 @@ use tauri::{
   AppHandle, Emitter, Listener, LogicalSize, Manager, Size, State, WebviewUrl, WebviewWindow,
   WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_positioner::{Position, WindowExt};
 
 const YTM_WINDOW_LABEL: &str = "ytm";
@@ -138,10 +140,14 @@ fn format_tray_tooltip(state: &PlayerState) -> String {
 
 #[tauri::command]
 fn ytm_report_state(
+  webview: WebviewWindow,
   app: AppHandle,
   app_state: State<'_, Mutex<AppState>>,
   state: PlayerState,
 ) -> Result<(), String> {
+  if webview.label() != YTM_WINDOW_LABEL {
+    return Err("State updates are locked to the YTM engine webview".to_string());
+  }
   let next_tooltip = format_tray_tooltip(&state);
   let tooltip_changed = {
     let mut guard = app_state
@@ -188,10 +194,14 @@ fn ytm_report_state(
 
 #[tauri::command]
 fn ytm_report_innertube(
+  webview: WebviewWindow,
   app: AppHandle,
   app_state: State<'_, Mutex<AppState>>,
   report: InnertubeReport,
 ) -> Result<(), String> {
+  if webview.label() != YTM_WINDOW_LABEL {
+    return Err("Innertube payloads are locked to the YTM engine webview".to_string());
+  }
   {
     let mut guard = app_state
       .lock()
@@ -260,6 +270,7 @@ fn ytm_get_state(app_state: State<'_, Mutex<AppState>>) -> Result<AppSnapshot, S
     widget_mode: guard.widget_mode.clone(),
     widget_visible: guard.widget_visible,
     taskbar_bar_enabled: taskbar_dock::is_dock_enabled(),
+    audio_isolation: guard.audio_isolation.clone(),
   })
 }
 
@@ -413,6 +424,40 @@ fn taskbar_bar_toggle(app: AppHandle, enabled: Option<bool>) -> Result<bool, Str
   Ok(applied)
 }
 
+fn update_audio_isolation_media_keys(
+  app: &AppHandle,
+  next_media_keys: media_keys::MediaKeysStatus,
+) -> AudioIsolationStatus {
+  let updated = AudioIsolationStatus {
+    direct_ipc_locked: true,
+    non_engine_smtc_suppressed: true,
+    media_keys: next_media_keys,
+  };
+  if let Some(state_handle) = app.try_state::<Mutex<AppState>>() {
+    if let Ok(mut guard) = state_handle.lock() {
+      guard.audio_isolation = updated.clone();
+    }
+  }
+  let _ = app.emit_to(MAIN_WINDOW_LABEL, "audio-isolation-status", &updated);
+  updated
+}
+
+#[tauri::command]
+fn media_keys_set_enabled(app: AppHandle, enabled: bool) -> Result<AudioIsolationStatus, String> {
+  let status = if enabled {
+    media_keys::register_all(&app)
+  } else {
+    media_keys::unregister_all(&app)
+  };
+  Ok(update_audio_isolation_media_keys(&app, status))
+}
+
+#[tauri::command]
+fn media_keys_rebind(app: AppHandle) -> Result<AudioIsolationStatus, String> {
+  let status = media_keys::rebind_all(&app);
+  Ok(update_audio_isolation_media_keys(&app, status))
+}
+
 fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
   let data_dir = app.path().app_local_data_dir()?.join("ytm-profile");
   let _ = std::fs::create_dir_all(&data_dir);
@@ -483,6 +528,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
   )?;
   let toggle_pill_item =
     MenuItem::with_id(app, "toggle-pill", "Toggle Floating Pill", true, None::<&str>)?;
+  let toggle_media_keys_item = MenuItem::with_id(
+    app,
+    "toggle-media-keys",
+    "Toggle Media Key Lock",
+    true,
+    None::<&str>,
+  )?;
   let play_pause_item =
     MenuItem::with_id(app, "play-pause", "Play / Pause", true, None::<&str>)?;
   let next_item = MenuItem::with_id(app, "next-track", "Next Track", true, None::<&str>)?;
@@ -496,6 +548,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
       &show_main_item,
       &toggle_taskbar_bar_item,
       &toggle_pill_item,
+      &toggle_media_keys_item,
       &play_pause_item,
       &next_item,
       &previous_item,
@@ -533,10 +586,23 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         let next_visible = !(is_visible && is_pill);
         let _ = set_widget_visibility(app_handle, next_visible, WidgetMode::Pill);
       }
+      "toggle-media-keys" => {
+        let currently_enabled = app_handle
+          .try_state::<Mutex<AppState>>()
+          .and_then(|state| state.lock().ok().map(|guard| guard.audio_isolation.media_keys.enabled))
+          .unwrap_or(true);
+        let status = if currently_enabled {
+          media_keys::unregister_all(app_handle)
+        } else {
+          media_keys::register_all(app_handle)
+        };
+        let _ = update_audio_isolation_media_keys(app_handle, status);
+      }
       "play-pause" => dispatch_simple_ytm_action(app_handle, "playPause"),
       "next-track" => dispatch_simple_ytm_action(app_handle, "next"),
       "prev-track" => dispatch_simple_ytm_action(app_handle, "previous"),
       "quit" => {
+        let _ = media_keys::unregister_all(app_handle);
         lockscreen::publish_offline_state();
         app_handle.exit(0);
       }
@@ -576,17 +642,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn setup_global_media_keys(app: &AppHandle) {
-  let shortcuts = [
-    Shortcut::new(None, Code::MediaPlayPause),
-    Shortcut::new(None, Code::MediaTrackNext),
-    Shortcut::new(None, Code::MediaTrackPrevious),
-  ];
-
-  for shortcut in shortcuts {
-    if let Err(error) = app.global_shortcut().register(shortcut) {
-      log::warn!("Global media shortcut registration failed for {shortcut:?}: {error}");
-    }
-  }
+  let status = media_keys::register_all(app);
+  let _ = update_audio_isolation_media_keys(app, status);
 }
 
 fn setup_taskbar_listeners(app: &AppHandle) {
@@ -608,9 +665,10 @@ fn setup_taskbar_listeners(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let play_pause_shortcut = Shortcut::new(None, Code::MediaPlayPause);
-  let next_shortcut = Shortcut::new(None, Code::MediaTrackNext);
-  let prev_shortcut = Shortcut::new(None, Code::MediaTrackPrevious);
+  let play_pause_shortcut = media_keys::play_pause_shortcut();
+  let next_shortcut = media_keys::next_shortcut();
+  let prev_shortcut = media_keys::previous_shortcut();
+  let stop_shortcut = media_keys::stop_shortcut();
 
   tauri::Builder::default()
     .plugin(tauri_plugin_positioner::init())
@@ -626,6 +684,8 @@ pub fn run() {
             dispatch_simple_ytm_action(app, "next");
           } else if *shortcut == prev_shortcut {
             dispatch_simple_ytm_action(app, "previous");
+          } else if *shortcut == stop_shortcut {
+            dispatch_simple_ytm_action(app, "pause");
           }
         })
         .build(),
@@ -645,6 +705,8 @@ pub fn run() {
       taskbar_hover_leave,
       taskbar_hover_pin,
       taskbar_bar_toggle,
+      media_keys_set_enabled,
+      media_keys_rebind,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -686,6 +748,7 @@ pub fn run() {
         let app_handle = app.handle().clone();
         main_window.on_window_event(move |event| {
           if let WindowEvent::Destroyed = event {
+            let _ = media_keys::unregister_all(&app_handle);
             lockscreen::publish_offline_state();
             app_handle.exit(0);
           }

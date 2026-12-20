@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-media-keys-rebind"
+description = "Enables the media_keys_rebind command without any pre-configured scope."
+commands.allow = ["media_keys_rebind"]
+
+[[permission]]
+identifier = "deny-media-keys-rebind"
+description = "Denies the media_keys_rebind command without any pre-configured scope."
+commands.deny = ["media_keys_rebind"]

@@ -28,6 +28,8 @@
     "allow-taskbar-hover-enter",
     "allow-taskbar-hover-leave",
     "allow-taskbar-hover-pin",
-    "allow-taskbar-bar-toggle"
+    "allow-taskbar-bar-toggle",
+    "allow-media-keys-set-enabled",
+    "allow-media-keys-rebind"
   ]
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-media-keys-set-enabled"
+description = "Enables the media_keys_set_enabled command without any pre-configured scope."
+commands.allow = ["media_keys_set_enabled"]
+
+[[permission]]
+identifier = "deny-media-keys-set-enabled"
+description = "Denies the media_keys_set_enabled command without any pre-configured scope."
+commands.deny = ["media_keys_set_enabled"]

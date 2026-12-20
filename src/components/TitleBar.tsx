@@ -8,9 +8,12 @@ import {
   Minus,
   Moon,
   PictureInPicture2,
+  ShieldAlert,
+  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
+import type { AudioIsolationStatus } from "../types/player";
 
 interface TitleBarProps {
   isDarkMode: boolean;
@@ -21,6 +24,8 @@ interface TitleBarProps {
   onToggleYtmWindow: () => void;
   widgetVisible: boolean;
   onToggleMiniPill: () => void;
+  audioIsolation: AudioIsolationStatus;
+  onOpenAudioIsolation: () => void;
 }
 
 const TitleBar: React.FC<TitleBarProps> = (props) => {
@@ -33,7 +38,17 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
     onToggleYtmWindow,
     widgetVisible,
     onToggleMiniPill,
+    audioIsolation,
+    onOpenAudioIsolation,
   } = props;
+
+  const lockedKeysCount = [
+    audioIsolation.mediaKeys.playPause,
+    audioIsolation.mediaKeys.next,
+    audioIsolation.mediaKeys.previous,
+    audioIsolation.mediaKeys.stop,
+  ].filter(Boolean).length;
+  const hasKeyConflict = audioIsolation.mediaKeys.enabled && lockedKeysCount < 4;
 
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
 
@@ -101,6 +116,26 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
       </div>
 
       <div className="flex items-center gap-[6px]">
+        <button
+          type="button"
+          onClick={onOpenAudioIsolation}
+          title="Audio Isolation & Media Key Lock"
+          className={
+            hasKeyConflict
+              ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-error px-[11px] text-[12px] font-semibold text-on-error transition-opacity hover:opacity-90"
+              : audioIsolation.mediaKeys.enabled
+                ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[11px] text-[12px] font-semibold text-primary transition-colors hover:bg-surface-container-highest"
+                : "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[11px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-highest"
+          }
+        >
+          {hasKeyConflict ? (
+            <ShieldAlert className="h-[13px] w-[13px]" />
+          ) : (
+            <ShieldCheck className="h-[13px] w-[13px]" />
+          )}
+          <span>{audioIsolation.mediaKeys.enabled ? "Audio Lock" : "Keys Off"}</span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleMiniPill}

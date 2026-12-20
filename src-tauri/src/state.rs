@@ -1,3 +1,4 @@
+use crate::media_keys::AudioIsolationStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -71,6 +72,7 @@ pub struct AppSnapshot {
   pub widget_mode: WidgetMode,
   pub widget_visible: bool,
   pub taskbar_bar_enabled: bool,
+  pub audio_isolation: AudioIsolationStatus,
 }
 
 #[derive(Default)]
@@ -81,4 +83,5 @@ pub struct AppState {
   pub widget_mode: WidgetMode,
   pub widget_visible: bool,
   pub last_tray_tooltip: String,
+  pub audio_isolation: AudioIsolationStatus,
 }

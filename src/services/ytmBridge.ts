@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSnapshot,
+  AudioIsolationStatus,
   InnertubeReport,
   PlayerState,
   WidgetMode,
@@ -93,6 +94,26 @@ export async function toggleTaskbarBar(enabled?: boolean): Promise<boolean> {
   }
 }
 
+export async function setMediaKeysEnabled(
+  enabled: boolean
+): Promise<AudioIsolationStatus | null> {
+  try {
+    return await invoke<AudioIsolationStatus>("media_keys_set_enabled", { enabled });
+  } catch (error) {
+    console.error("media_keys_set_enabled failed:", error);
+    return null;
+  }
+}
+
+export async function rebindMediaKeys(): Promise<AudioIsolationStatus | null> {
+  try {
+    return await invoke<AudioIsolationStatus>("media_keys_rebind");
+  } catch (error) {
+    console.error("media_keys_rebind failed:", error);
+    return null;
+  }
+}
+
 export async function fetchInitialAppSnapshot(): Promise<AppSnapshot | null> {
   try {
     return await invoke<AppSnapshot>("ytm_get_state");
@@ -138,6 +159,14 @@ export async function subscribeWidgetVisibility(
   handler: (visible: boolean) => void
 ): Promise<UnlistenFn> {
   return listen<boolean>("widget-visibility", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeAudioIsolation(
+  handler: (status: AudioIsolationStatus) => void
+): Promise<UnlistenFn> {
+  return listen<AudioIsolationStatus>("audio-isolation-status", (event) => {
     handler(event.payload);
   });
 }

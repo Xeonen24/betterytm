@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import AudioIsolationModal from "./components/AudioIsolationModal";
 import BrowseView from "./components/BrowseView";
 import MiniTransportBar from "./components/MiniTransportBar";
 import NavigationRail from "./components/NavigationRail";
@@ -7,7 +8,10 @@ import SearchView from "./components/SearchView";
 import TitleBar from "./components/TitleBar";
 import {
   fetchInitialAppSnapshot,
+  rebindMediaKeys,
   sendYtmControl,
+  setMediaKeysEnabled,
+  subscribeAudioIsolation,
   subscribeInnertube,
   subscribePlayerState,
   subscribeWidgetVisibility,
@@ -17,6 +21,7 @@ import {
 } from "./services/ytmBridge";
 import { useDynamicTrackTheme } from "./theme/useDynamicTrackTheme";
 import type {
+  AudioIsolationStatus,
   BrowseCardItem,
   BrowseSection,
   InnertubeReport,
@@ -51,10 +56,25 @@ const INITIAL_PLAYER_STATE: PlayerState = {
   engineReady: false,
 };
 
+const INITIAL_AUDIO_ISOLATION: AudioIsolationStatus = {
+  directIpcLocked: true,
+  nonEngineSmtcSuppressed: true,
+  mediaKeys: {
+    enabled: true,
+    playPause: true,
+    next: true,
+    previous: true,
+    stop: true,
+  },
+};
+
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavigationTab>("player");
   const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [playerState, setPlayerState] = useState<PlayerState>(INITIAL_PLAYER_STATE);
+  const [audioIsolation, setAudioIsolation] =
+    useState<AudioIsolationStatus>(INITIAL_AUDIO_ISOLATION);
+  const [isIsolationModalOpen, setIsIsolationModalOpen] = useState<boolean>(false);
   const [ytmWindowVisible, setYtmWindowVisible] = useState<boolean>(false);
   const [widgetVisible, setWidgetVisible] = useState<boolean>(false);
 
@@ -133,6 +153,9 @@ const App: React.FC = () => {
         setPlayerState(snapshot.playerState);
         setYtmWindowVisible(snapshot.ytmWindowVisible);
         setWidgetVisible(snapshot.widgetVisible);
+        if (snapshot.audioIsolation) {
+          setAudioIsolation(snapshot.audioIsolation);
+        }
         for (const cachedReport of Object.values(snapshot.innertubeCache)) {
           handleInnertubeReport(cachedReport);
         }
@@ -150,8 +173,17 @@ const App: React.FC = () => {
       const unlistenWidget = await subscribeWidgetVisibility((visible) => {
         if (active) setWidgetVisible(visible);
       });
+      const unlistenIsolation = await subscribeAudioIsolation((nextStatus) => {
+        if (active) setAudioIsolation(nextStatus);
+      });
 
-      unlisteners.push(unlistenState, unlistenInnertube, unlistenVisibility, unlistenWidget);
+      unlisteners.push(
+        unlistenState,
+        unlistenInnertube,
+        unlistenVisibility,
+        unlistenWidget,
+        unlistenIsolation
+      );
     };
 
     setupBridge();
@@ -241,6 +273,20 @@ const App: React.FC = () => {
     });
   };
 
+  const handleToggleMediaKeys = async (enabled: boolean) => {
+    const nextStatus = await setMediaKeysEnabled(enabled);
+    if (nextStatus) {
+      setAudioIsolation(nextStatus);
+    }
+  };
+
+  const handleRebindMediaKeys = async () => {
+    const nextStatus = await rebindMediaKeys();
+    if (nextStatus) {
+      setAudioIsolation(nextStatus);
+    }
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface text-on-surface">
       <TitleBar
@@ -252,6 +298,8 @@ const App: React.FC = () => {
         onToggleYtmWindow={handleToggleYtmWindow}
         widgetVisible={widgetVisible}
         onToggleMiniPill={handleToggleMiniPill}
+        audioIsolation={audioIsolation}
+        onOpenAudioIsolation={() => setIsIsolationModalOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -339,6 +387,15 @@ const App: React.FC = () => {
           ) : null}
         </div>
       </div>
+
+      {isIsolationModalOpen ? (
+        <AudioIsolationModal
+          status={audioIsolation}
+          onClose={() => setIsIsolationModalOpen(false)}
+          onToggleMediaKeys={handleToggleMediaKeys}
+          onRebindMediaKeys={handleRebindMediaKeys}
+        />
+      ) : null}
     </div>
   );
 };

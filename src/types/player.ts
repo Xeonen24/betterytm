@@ -29,6 +29,20 @@ export interface InnertubeReport {
   payload: unknown;
 }
 
+export interface MediaKeysStatus {
+  enabled: boolean;
+  playPause: boolean;
+  next: boolean;
+  previous: boolean;
+  stop: boolean;
+}
+
+export interface AudioIsolationStatus {
+  directIpcLocked: boolean;
+  nonEngineSmtcSuppressed: boolean;
+  mediaKeys: MediaKeysStatus;
+}
+
 export interface AppSnapshot {
   playerState: PlayerState;
   innertubeCache: Record<string, InnertubeReport>;
@@ -36,6 +50,7 @@ export interface AppSnapshot {
   widgetMode: WidgetMode;
   widgetVisible: boolean;
   taskbarBarEnabled?: boolean;
+  audioIsolation?: AudioIsolationStatus;
 }
 
 export interface QueueItem {
@@ -91,6 +106,7 @@ export interface BrowseSection {
 export interface YtmControlAction {
   type:
     | "playPause"
+    | "pause"
     | "next"
     | "previous"
     | "seek"

@@ -469,6 +469,17 @@
         }, 60);
         break;
       }
+      case "pause": {
+        if (video && !video.paused) {
+          if (!clickSelector(["ytmusic-player-bar #play-pause-button", "#play-pause-button"])) {
+            video.pause();
+          }
+          setTimeout(function () {
+            emitPlaybackState(true);
+          }, 60);
+        }
+        break;
+      }
       case "next": {
         clickSelector([
           "ytmusic-player-bar .next-button",

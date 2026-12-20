@@ -50,6 +50,8 @@ fn main() {
         "taskbar_hover_leave",
         "taskbar_hover_pin",
         "taskbar_bar_toggle",
+        "media_keys_set_enabled",
+        "media_keys_rebind",
       ]),
     ),
   )
