@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub enum WidgetMode {
   Tray,
   Pill,
+  Flyout,
 }
 
 impl Default for WidgetMode {
@@ -69,6 +70,7 @@ pub struct AppSnapshot {
   pub ytm_window_visible: bool,
   pub widget_mode: WidgetMode,
   pub widget_visible: bool,
+  pub taskbar_bar_enabled: bool,
 }
 
 #[derive(Default)]
@@ -78,5 +80,5 @@ pub struct AppState {
   pub ytm_window_visible: bool,
   pub widget_mode: WidgetMode,
   pub widget_visible: bool,
-  pub last_taskbar_playing: Option<bool>,
+  pub last_tray_tooltip: String,
 }

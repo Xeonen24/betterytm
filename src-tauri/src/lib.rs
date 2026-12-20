@@ -1,8 +1,14 @@
+mod lockscreen;
 mod state;
 mod taskbar;
+mod taskbar_dock;
 
 use state::{AppSnapshot, AppState, InnertubeReport, PlayerState, WidgetMode, YtmControlAction};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+use taskbar::TaskbarState;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -15,7 +21,11 @@ use tauri_plugin_positioner::{Position, WindowExt};
 const YTM_WINDOW_LABEL: &str = "ytm";
 const MAIN_WINDOW_LABEL: &str = "main";
 const WIDGET_WINDOW_LABEL: &str = "widget";
+const TASKBAR_BAR_WINDOW_LABEL: &str = "taskbar-bar";
 const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+static HOVER_GEN: AtomicU64 = AtomicU64::new(0);
+static HOVER_PINNED: AtomicBool = AtomicBool::new(false);
 
 fn eval_ytm_action(app: &AppHandle, action: &YtmControlAction) -> Result<(), String> {
   let ytm_window = app
@@ -48,9 +58,16 @@ fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
 }
 
 fn position_widget_window(widget_window: &WebviewWindow, mode: &WidgetMode) {
+  if *mode == WidgetMode::Flyout {
+    if taskbar_dock::position_flyout_above_bar(widget_window) {
+      return;
+    }
+  }
+
   let target_size = match mode {
     WidgetMode::Tray => Size::Logical(LogicalSize::new(384.0, 176.0)),
     WidgetMode::Pill => Size::Logical(LogicalSize::new(364.0, 96.0)),
+    WidgetMode::Flyout => Size::Logical(LogicalSize::new(388.0, 330.0)),
   };
   let _ = widget_window.set_size(target_size);
 
@@ -63,7 +80,7 @@ fn position_widget_window(widget_window: &WebviewWindow, mode: &WidgetMode) {
         let _ = widget_window.move_window_constrained(Position::BottomRight);
       }
     }
-    WidgetMode::Pill => {
+    WidgetMode::Pill | WidgetMode::Flyout => {
       let _ = widget_window.move_window_constrained(Position::BottomRight);
     }
   }
@@ -86,18 +103,37 @@ fn set_widget_visibility(app: &AppHandle, visible: bool, mode: WidgetMode) -> Re
   let _ = app.emit_to(MAIN_WINDOW_LABEL, "widget-visibility", visible);
 
   if visible {
-    position_widget_window(&widget_window, &mode);
-    widget_window
-      .show()
-      .map_err(|error| format!("Failed to show widget window: {error}"))?;
-    let _ = widget_window.set_focus();
+    if mode == WidgetMode::Flyout {
+      if !taskbar_dock::position_flyout_above_bar(&widget_window) {
+        position_widget_window(&widget_window, &mode);
+        let _ = widget_window.show();
+      }
+    } else {
+      position_widget_window(&widget_window, &mode);
+      widget_window
+        .show()
+        .map_err(|error| format!("Failed to show widget window: {error}"))?;
+      let _ = widget_window.set_focus();
+    }
   } else {
-    widget_window
-      .hide()
-      .map_err(|error| format!("Failed to hide widget window: {error}"))?;
+    taskbar_dock::hide_window_no_activate(&widget_window);
+    let _ = widget_window.hide();
   }
 
   Ok(visible)
+}
+
+fn format_tray_tooltip(state: &PlayerState) -> String {
+  if state.title.is_empty() {
+    return "BetterYTM".to_string();
+  }
+  let prefix = if state.is_playing { "Playing" } else { "Paused" };
+  let summary = if state.artist.is_empty() {
+    format!("BetterYTM — {prefix}: {}", state.title)
+  } else {
+    format!("BetterYTM — {prefix}: {} • {}", state.title, state.artist)
+  };
+  summary.chars().take(120).collect()
 }
 
 #[tauri::command]
@@ -106,26 +142,47 @@ fn ytm_report_state(
   app_state: State<'_, Mutex<AppState>>,
   state: PlayerState,
 ) -> Result<(), String> {
-  let playback_changed = {
+  let next_tooltip = format_tray_tooltip(&state);
+  let tooltip_changed = {
     let mut guard = app_state
       .lock()
       .map_err(|error| format!("State lock error: {error}"))?;
-    let changed = guard.last_taskbar_playing != Some(state.is_playing);
-    guard.last_taskbar_playing = Some(state.is_playing);
+    let changed = guard.last_tray_tooltip != next_tooltip;
+    if changed {
+      guard.last_tray_tooltip = next_tooltip.clone();
+    }
     guard.player_state = state.clone();
     changed
   };
 
-  if playback_changed {
-    if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-      taskbar::update_taskbar_playback_state(&main_window, state.is_playing);
+  if tooltip_changed {
+    if let Some(tray) = app.tray_by_id("betterytm-tray") {
+      let _ = tray.set_tooltip(Some(next_tooltip.as_str()));
     }
   }
+
+  if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+    let has_track = !state.title.is_empty() || !state.video_id.is_empty();
+    taskbar::update_taskbar_state(
+      &main_window,
+      TaskbarState {
+        is_playing: state.is_playing,
+        has_track,
+        title: state.title.clone(),
+        artist: state.artist.clone(),
+        current_time: state.current_time,
+        duration: state.duration,
+      },
+    );
+  }
+
+  lockscreen::publish_player_state(&state);
 
   app
     .emit_to(MAIN_WINDOW_LABEL, "ytm-state", &state)
     .map_err(|error| format!("Failed to emit ytm-state to main: {error}"))?;
   let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-state", &state);
+  let _ = app.emit_to(TASKBAR_BAR_WINDOW_LABEL, "ytm-state", &state);
   Ok(())
 }
 
@@ -143,6 +200,7 @@ fn ytm_report_innertube(
       .innertube_cache
       .insert(report.request_tag.clone(), report.clone());
   }
+  let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-innertube", &report);
   app
     .emit_to(MAIN_WINDOW_LABEL, "ytm-innertube", report)
     .map_err(|error| format!("Failed to emit ytm-innertube: {error}"))?;
@@ -201,6 +259,7 @@ fn ytm_get_state(app_state: State<'_, Mutex<AppState>>) -> Result<AppSnapshot, S
     ytm_window_visible: guard.ytm_window_visible,
     widget_mode: guard.widget_mode.clone(),
     widget_visible: guard.widget_visible,
+    taskbar_bar_enabled: taskbar_dock::is_dock_enabled(),
   })
 }
 
@@ -274,6 +333,86 @@ fn main_show(app: AppHandle) -> Result<(), String> {
   Ok(())
 }
 
+#[tauri::command]
+fn taskbar_hover_enter(
+  app: AppHandle,
+  app_state: State<'_, Mutex<AppState>>,
+) -> Result<(), String> {
+  HOVER_GEN.fetch_add(1, Ordering::SeqCst);
+
+  let (is_visible, current_mode) = {
+    let guard = app_state
+      .lock()
+      .map_err(|error| format!("State lock error: {error}"))?;
+    (guard.widget_visible, guard.widget_mode.clone())
+  };
+
+  if is_visible && (current_mode == WidgetMode::Pill || current_mode == WidgetMode::Flyout) {
+    return Ok(());
+  }
+
+  let _ = set_widget_visibility(&app, true, WidgetMode::Flyout)?;
+  Ok(())
+}
+
+#[tauri::command]
+fn taskbar_hover_leave(app: AppHandle) -> Result<(), String> {
+  let gen_at_leave = HOVER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+  thread::spawn(move || {
+    thread::sleep(Duration::from_millis(280));
+    if HOVER_GEN.load(Ordering::SeqCst) != gen_at_leave || HOVER_PINNED.load(Ordering::SeqCst) {
+      return;
+    }
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+      let should_hide = app_handle
+        .try_state::<Mutex<AppState>>()
+        .and_then(|state| {
+          state
+            .lock()
+            .ok()
+            .map(|guard| guard.widget_visible && guard.widget_mode == WidgetMode::Flyout)
+        })
+        .unwrap_or(false);
+      if should_hide {
+        let _ = set_widget_visibility(&app_handle, false, WidgetMode::Flyout);
+      }
+    });
+  });
+  Ok(())
+}
+
+#[tauri::command]
+fn taskbar_hover_pin(pinned: bool) -> Result<(), String> {
+  HOVER_PINNED.store(pinned, Ordering::SeqCst);
+  if pinned {
+    HOVER_GEN.fetch_add(1, Ordering::SeqCst);
+  }
+  Ok(())
+}
+
+#[tauri::command]
+fn taskbar_bar_toggle(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+  let next = enabled.unwrap_or(!taskbar_dock::is_dock_enabled());
+  let applied = taskbar_dock::set_dock_enabled(&app, next);
+  if !applied {
+    let is_flyout = app
+      .try_state::<Mutex<AppState>>()
+      .and_then(|state| {
+        state
+          .lock()
+          .ok()
+          .map(|guard| guard.widget_visible && guard.widget_mode == WidgetMode::Flyout)
+      })
+      .unwrap_or(false);
+    if is_flyout {
+      let _ = set_widget_visibility(&app, false, WidgetMode::Flyout);
+    }
+  }
+  let _ = app.emit_to(MAIN_WINDOW_LABEL, "taskbar-bar-enabled", applied);
+  Ok(applied)
+}
+
 fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
   let data_dir = app.path().app_local_data_dir()?.join("ytm-profile");
   let _ = std::fs::create_dir_all(&data_dir);
@@ -335,6 +474,13 @@ fn configure_widget_window(app: &AppHandle) {
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
   let show_main_item = MenuItem::with_id(app, "show-main", "Show BetterYTM", true, None::<&str>)?;
+  let toggle_taskbar_bar_item = MenuItem::with_id(
+    app,
+    "toggle-taskbar-bar",
+    "Toggle Taskbar Bar",
+    true,
+    None::<&str>,
+  )?;
   let toggle_pill_item =
     MenuItem::with_id(app, "toggle-pill", "Toggle Floating Pill", true, None::<&str>)?;
   let play_pause_item =
@@ -348,6 +494,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     app,
     &[
       &show_main_item,
+      &toggle_taskbar_bar_item,
       &toggle_pill_item,
       &play_pause_item,
       &next_item,
@@ -368,6 +515,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
           let _ = main_window.set_focus();
         }
       }
+      "toggle-taskbar-bar" => {
+        let next = !taskbar_dock::is_dock_enabled();
+        let applied = taskbar_dock::set_dock_enabled(app_handle, next);
+        let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "taskbar-bar-enabled", applied);
+      }
       "toggle-pill" => {
         let (is_visible, is_pill) = app_handle
           .try_state::<Mutex<AppState>>()
@@ -384,7 +536,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
       "play-pause" => dispatch_simple_ytm_action(app_handle, "playPause"),
       "next-track" => dispatch_simple_ytm_action(app_handle, "next"),
       "prev-track" => dispatch_simple_ytm_action(app_handle, "previous"),
-      "quit" => app_handle.exit(0),
+      "quit" => {
+        lockscreen::publish_offline_state();
+        app_handle.exit(0);
+      }
       _ => {}
     })
     .on_tray_icon_event(|tray, event| {
@@ -486,6 +641,10 @@ pub fn run() {
       widget_toggle_mode,
       widget_hide,
       main_show,
+      taskbar_hover_enter,
+      taskbar_hover_leave,
+      taskbar_hover_pin,
+      taskbar_bar_toggle,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -498,9 +657,27 @@ pub fn run() {
 
       spawn_ytm_window(app.handle())?;
       configure_widget_window(app.handle());
+      if let Some(bar_window) = app.get_webview_window(TASKBAR_BAR_WINDOW_LABEL) {
+        taskbar_dock::configure_overlay_styles(&bar_window, true);
+      }
+      taskbar_dock::start_dock_sync_loop(app.handle().clone());
       setup_tray(app.handle())?;
       setup_global_media_keys(app.handle());
       setup_taskbar_listeners(app.handle());
+      lockscreen::publish_player_state(&PlayerState::default());
+      lockscreen::start_command_listener(app.handle().clone(), |app_handle, action| match action {
+        "playPause" | "next" | "previous" | "like" => {
+          dispatch_simple_ytm_action(app_handle, action);
+        }
+        "showMain" => {
+          if let Some(main_window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+            let _ = main_window.unminimize();
+            let _ = main_window.show();
+            let _ = main_window.set_focus();
+          }
+        }
+        _ => {}
+      });
 
       if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         if let Err(error) = taskbar::attach_taskbar_controls(app.handle(), &main_window) {
@@ -509,6 +686,7 @@ pub fn run() {
         let app_handle = app.handle().clone();
         main_window.on_window_event(move |event| {
           if let WindowEvent::Destroyed = event {
+            lockscreen::publish_offline_state();
             app_handle.exit(0);
           }
         });

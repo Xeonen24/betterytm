@@ -46,6 +46,10 @@ fn main() {
         "widget_toggle_mode",
         "widget_hide",
         "main_show",
+        "taskbar_hover_enter",
+        "taskbar_hover_leave",
+        "taskbar_hover_pin",
+        "taskbar_bar_toggle",
       ]),
     ),
   )

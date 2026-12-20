@@ -4,7 +4,8 @@
   "description": "Default capabilities for the BetterYTM main and widget windows",
   "windows": [
     "main",
-    "widget"
+    "widget",
+    "taskbar-bar"
   ],
   "permissions": [
     "core:default",
@@ -23,6 +24,10 @@
     "allow-ytm-navigate",
     "allow-widget-toggle-mode",
     "allow-widget-hide",
-    "allow-main-show"
+    "allow-main-show",
+    "allow-taskbar-hover-enter",
+    "allow-taskbar-hover-leave",
+    "allow-taskbar-hover-pin",
+    "allow-taskbar-bar-toggle"
   ]
 }

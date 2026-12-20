@@ -58,6 +58,41 @@ export async function showMainWindow(): Promise<void> {
   }
 }
 
+export async function notifyTaskbarHoverEnter(): Promise<void> {
+  try {
+    await invoke("taskbar_hover_enter");
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function notifyTaskbarHoverLeave(): Promise<void> {
+  try {
+    await invoke("taskbar_hover_leave");
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function setTaskbarHoverPinned(pinned: boolean): Promise<void> {
+  try {
+    await invoke("taskbar_hover_pin", { pinned });
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function toggleTaskbarBar(enabled?: boolean): Promise<boolean> {
+  try {
+    return await invoke<boolean>("taskbar_bar_toggle", {
+      enabled: typeof enabled === "boolean" ? enabled : null,
+    });
+  } catch (error) {
+    console.error("taskbar_bar_toggle failed:", error);
+    return false;
+  }
+}
+
 export async function fetchInitialAppSnapshot(): Promise<AppSnapshot | null> {
   try {
     return await invoke<AppSnapshot>("ytm_get_state");

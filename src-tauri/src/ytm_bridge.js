@@ -358,6 +358,17 @@
     const volume = video && Number.isFinite(video.volume) ? video.volume : 1;
     const isMuted = video ? Boolean(video.muted) : false;
 
+    if (navigator.mediaSession && video && video.readyState > 0) {
+      const targetPlaybackState = isPlaying ? "playing" : "paused";
+      if (navigator.mediaSession.playbackState !== targetPlaybackState) {
+        try {
+          navigator.mediaSession.playbackState = targetPlaybackState;
+        } catch (_error) {
+          // Ignore unsupported playbackState mutation
+        }
+      }
+    }
+
     return {
       videoId: readVideoIdFromUrl(),
       title: title,

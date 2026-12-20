@@ -1,7 +1,7 @@
 export type LikeStatus = "LIKE" | "DISLIKE" | "INDIFFERENT";
 export type RepeatMode = "NONE" | "ALL" | "ONE";
 export type NavigationTab = "player" | "home" | "search" | "library";
-export type WidgetMode = "tray" | "pill";
+export type WidgetMode = "tray" | "pill" | "flyout";
 
 export interface PlayerState {
   videoId: string;
@@ -35,6 +35,7 @@ export interface AppSnapshot {
   ytmWindowVisible: boolean;
   widgetMode: WidgetMode;
   widgetVisible: boolean;
+  taskbarBarEnabled?: boolean;
 }
 
 export interface QueueItem {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-taskbar-bar-toggle"
+description = "Enables the taskbar_bar_toggle command without any pre-configured scope."
+commands.allow = ["taskbar_bar_toggle"]
+
+[[permission]]
+identifier = "deny-taskbar-bar-toggle"
+description = "Denies the taskbar_bar_toggle command without any pre-configured scope."
+commands.deny = ["taskbar_bar_toggle"]
