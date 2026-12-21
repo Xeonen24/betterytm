@@ -1,13 +1,16 @@
 export type LikeStatus = "LIKE" | "DISLIKE" | "INDIFFERENT";
 export type RepeatMode = "NONE" | "ALL" | "ONE";
 export type NavigationTab = "player" | "home" | "search" | "library";
-export type WidgetMode = "tray" | "pill" | "flyout";
+export type WidgetMode = "tray" | "flyout";
 
 export interface PlayerState {
   videoId: string;
   title: string;
   artist: string;
   album: string;
+  releaseYear?: string | null;
+  artistBrowseId?: string | null;
+  albumBrowseId?: string | null;
   artworkUrl: string;
   isPlaying: boolean;
   currentTime: number;
@@ -26,6 +29,7 @@ export interface InnertubeReport {
   requestTag: string;
   browseId: string | null;
   query: string | null;
+  error?: string | null;
   payload: unknown;
 }
 
@@ -62,6 +66,7 @@ export interface QueueItem {
   artworkUrl: string;
   selected: boolean;
   index: number;
+  isAutomix?: boolean;
 }
 
 export interface LyricsLine {
@@ -96,10 +101,26 @@ export interface BrowseCardItem {
   videoId: string | null;
   playlistId: string | null;
   browseId: string | null;
+  durationText?: string;
+}
+
+export interface BrowseChip {
+  label: string;
+  browseId: string | null;
+  params: string | null;
+  isSelected: boolean;
 }
 
 export interface BrowseSection {
   title: string;
+  strapline?: string;
+  avatarUrl?: string;
+  layout?: "carousel" | "rows" | "grid" | "list";
+  moreBrowseId?: string | null;
+  moreParams?: string | null;
+  moreLabel?: string;
+  playAllVideoId?: string | null;
+  playAllPlaylistId?: string | null;
   items: BrowseCardItem[];
 }
 
@@ -119,6 +140,7 @@ export interface YtmControlAction {
     | "playWatch"
     | "selectQueueIndex"
     | "search"
+    | "searchSuggestions"
     | "browse";
   seconds?: number;
   volume?: number;
@@ -128,6 +150,7 @@ export interface YtmControlAction {
   index?: number;
   query?: string;
   browseId?: string;
+  continuation?: string;
   requestTag?: string;
 }
 

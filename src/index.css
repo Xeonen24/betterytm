@@ -19,21 +19,21 @@
   --color-tertiary-container: var(--md-sys-color-tertiary-container, #5d411c);
   --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container, #ffddb7);
 
-  --color-surface: var(--md-sys-color-surface, #191112);
-  --color-surface-dim: var(--md-sys-color-surface-dim, #191112);
-  --color-surface-bright: var(--md-sys-color-surface-bright, #413738);
-  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest, #140c0d);
-  --color-surface-container-low: var(--md-sys-color-surface-container-low, #22191a);
-  --color-surface-container: var(--md-sys-color-surface-container, #261d1e);
-  --color-surface-container-high: var(--md-sys-color-surface-container-high, #312829);
-  --color-surface-container-highest: var(--md-sys-color-surface-container-highest, #3c3233);
+  --color-surface: var(--md-sys-color-surface, #0f0f0f);
+  --color-surface-dim: var(--md-sys-color-surface-dim, #0a0a0a);
+  --color-surface-bright: var(--md-sys-color-surface-bright, #2a2a2d);
+  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest, #0a0a0a);
+  --color-surface-container-low: var(--md-sys-color-surface-container-low, #161618);
+  --color-surface-container: var(--md-sys-color-surface-container, #1c1c1e);
+  --color-surface-container-high: var(--md-sys-color-surface-container-high, #252528);
+  --color-surface-container-highest: var(--md-sys-color-surface-container-highest, #303034);
 
-  --color-on-surface: var(--md-sys-color-on-surface, #f0dedf);
-  --color-on-surface-variant: var(--md-sys-color-on-surface-variant, #d6c2c3);
-  --color-outline: var(--md-sys-color-outline, #9f8c8e);
-  --color-outline-variant: var(--md-sys-color-outline-variant, #524344);
-  --color-error: var(--md-sys-color-error, #ffb4ab);
-  --color-on-error: var(--md-sys-color-on-error, #690005);
+  --color-on-surface: var(--md-sys-color-on-surface, #f1f1f1);
+  --color-on-surface-variant: var(--md-sys-color-on-surface-variant, #aaaaaa);
+  --color-outline: var(--md-sys-color-outline, #66666c);
+  --color-outline-variant: var(--md-sys-color-outline-variant, #2e2e32);
+  --color-error: var(--md-sys-color-error, #f28b82);
+  --color-on-error: var(--md-sys-color-on-error, #5f1411);
 }
 
 html,

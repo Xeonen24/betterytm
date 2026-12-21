@@ -1,12 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
-  Disc3,
-  GripVertical,
   ListMusic,
   Maximize2,
-  Pin,
-  PinOff,
   Repeat,
   Repeat1,
   Shuffle,
@@ -30,11 +26,11 @@ import {
   subscribeInnertube,
   subscribePlayerState,
   subscribeWidgetMode,
-  toggleWidgetMode,
 } from "../services/ytmBridge";
 import { useDynamicTrackTheme } from "../theme/useDynamicTrackTheme";
 import type { PlayerState, QueueItem, WidgetMode } from "../types/player";
 import { parseNextPayload } from "../utils/innertubeParsers";
+import ArtworkImage from "./ArtworkImage";
 import ExpressivePlayButton from "./ExpressivePlayButton";
 import WavyProgressBar from "./WavyProgressBar";
 
@@ -153,22 +149,19 @@ const WidgetMiniPlayer: React.FC = () => {
     if (queueItems.length === 0) {
       return null;
     }
-    const currentIndex = queueItems.findIndex(
-      (item) => item.selected || (playerState.videoId !== "" && item.videoId === playerState.videoId)
-    );
-    if (currentIndex >= 0 && currentIndex + 1 < queueItems.length) {
-      return queueItems[currentIndex + 1];
+    const currentIndex = playerState.videoId
+      ? queueItems.findIndex((item) => item.videoId === playerState.videoId)
+      : queueItems.findIndex((item) => item.selected);
+    const resolvedIndex =
+      currentIndex >= 0 ? currentIndex : queueItems.findIndex((item) => item.selected);
+    if (resolvedIndex >= 0 && resolvedIndex + 1 < queueItems.length) {
+      return queueItems[resolvedIndex + 1];
     }
     return null;
   }, [queueItems, playerState.videoId]);
 
   const effectiveVolume = playerState.isMuted ? 0 : playerState.volume;
   const volumePercent = Math.round(Math.max(0, Math.min(1, effectiveVolume)) * 100);
-
-  const handleToggleDockMode = () => {
-    const nextMode: WidgetMode = widgetMode === "pill" ? "tray" : "pill";
-    toggleWidgetMode(nextMode, true);
-  };
 
   const renderVolumeIcon = () => {
     if (playerState.isMuted || effectiveVolume <= 0.01) {
@@ -205,15 +198,12 @@ const WidgetMiniPlayer: React.FC = () => {
                 transition={{ type: "spring", stiffness: 420, damping: 26 }}
                 className="flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-[20px] bg-surface-container-high shadow-lg"
               >
-                {playerState.artworkUrl ? (
-                  <img
-                    src={playerState.artworkUrl}
-                    alt={playerState.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <Disc3 className="h-[28px] w-[28px] text-on-surface-variant" />
-                )}
+                <ArtworkImage
+                  src={playerState.artworkUrl}
+                  alt={playerState.title}
+                  videoId={playerState.videoId}
+                  fallbackIconClassName="h-[28px] w-[28px] text-on-surface-variant"
+                />
               </motion.div>
             </button>
 
@@ -244,15 +234,6 @@ const WidgetMiniPlayer: React.FC = () => {
             </div>
 
             <div className="flex shrink-0 items-center gap-[4px]">
-              <button
-                type="button"
-                onClick={handleToggleDockMode}
-                title="Pin as Floating Pill"
-                aria-label="Pin as Floating Pill"
-                className="flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant transition-colors hover:text-on-surface"
-              >
-                <Pin className="h-[13px] w-[13px]" />
-              </button>
               <button
                 type="button"
                 onClick={() => showMainWindow()}
@@ -417,15 +398,12 @@ const WidgetMiniPlayer: React.FC = () => {
                 Up Next
               </span>
               <div className="flex h-[24px] w-[24px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-surface-container">
-                {nextQueueItem.artworkUrl ? (
-                  <img
-                    src={nextQueueItem.artworkUrl}
-                    alt={nextQueueItem.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <Disc3 className="h-[12px] w-[12px] text-on-surface-variant" />
-                )}
+                <ArtworkImage
+                  src={nextQueueItem.artworkUrl}
+                  alt={nextQueueItem.title}
+                  videoId={nextQueueItem.videoId}
+                  fallbackIconClassName="h-[12px] w-[12px] text-on-surface-variant"
+                />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[11px] font-bold text-on-surface">
@@ -452,100 +430,6 @@ const WidgetMiniPlayer: React.FC = () => {
     );
   }
 
-  if (widgetMode === "pill") {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-transparent p-[6px]">
-        <div className="flex h-full w-full items-center gap-[10px] rounded-full border border-outline-variant/60 bg-surface-container-low/95 px-[10px] shadow-2xl backdrop-blur-xl">
-          <div
-            data-tauri-drag-region
-            title="Drag pill"
-            className="flex h-[32px] w-[18px] shrink-0 cursor-grab items-center justify-center text-on-surface-variant/70 active:cursor-grabbing"
-          >
-            <GripVertical className="pointer-events-none h-[15px] w-[15px]" />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => showMainWindow()}
-            title="Open BetterYTM"
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-[10px] text-left focus:outline-none"
-          >
-            <motion.div
-              animate={{ scale: playerState.isPlaying ? 1 : 0.94 }}
-              transition={{ type: "spring", stiffness: 420, damping: 26 }}
-              className="flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-[16px] bg-surface-container-high"
-            >
-              {playerState.artworkUrl ? (
-                <img
-                  src={playerState.artworkUrl}
-                  alt={playerState.title}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Disc3 className="h-[22px] w-[22px] text-on-surface-variant" />
-              )}
-            </motion.div>
-
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-bold text-on-surface">
-                {playerState.title || "BetterYTM"}
-              </div>
-              <div className="truncate text-[11px] text-on-surface-variant">
-                {playerState.artist || "Ready to play"}
-              </div>
-            </div>
-          </button>
-
-          <div className="flex shrink-0 items-center gap-[4px]">
-            <button
-              type="button"
-              onClick={() => sendYtmControl({ type: "previous" })}
-              aria-label="Previous"
-              className="flex h-[32px] w-[32px] cursor-pointer items-center justify-center rounded-full text-on-surface transition-colors hover:bg-surface-container-high"
-            >
-              <SkipBack className="h-[15px] w-[15px] fill-current" />
-            </button>
-
-            <ExpressivePlayButton
-              isPlaying={playerState.isPlaying}
-              onToggle={() => sendYtmControl({ type: "playPause" })}
-              size="compact"
-            />
-
-            <button
-              type="button"
-              onClick={() => sendYtmControl({ type: "next" })}
-              aria-label="Next"
-              className="flex h-[32px] w-[32px] cursor-pointer items-center justify-center rounded-full text-on-surface transition-colors hover:bg-surface-container-high"
-            >
-              <SkipForward className="h-[15px] w-[15px] fill-current" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleDockMode}
-              title="Switch to Tray Popover"
-              aria-label="Switch to Tray Popover"
-              className="ml-[2px] flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-            >
-              <PinOff className="h-[13px] w-[13px]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => hideWidgetWindow()}
-              title="Hide Mini-Player"
-              aria-label="Hide Mini-Player"
-              className="flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-error hover:text-on-error"
-            >
-              <X className="h-[13px] w-[13px]" />
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-screen w-screen items-center justify-center bg-transparent p-[6px]">
       <div className="flex h-full w-full flex-col justify-between rounded-[26px] border border-outline-variant/60 bg-surface-container-low/95 p-[14px] shadow-2xl backdrop-blur-xl">
@@ -555,15 +439,12 @@ const WidgetMiniPlayer: React.FC = () => {
             transition={{ type: "spring", stiffness: 420, damping: 26 }}
             className="flex h-[56px] w-[56px] shrink-0 items-center justify-center overflow-hidden rounded-[16px] bg-surface-container-high shadow-md"
           >
-            {playerState.artworkUrl ? (
-              <img
-                src={playerState.artworkUrl}
-                alt={playerState.title}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <Disc3 className="h-[24px] w-[24px] text-on-surface-variant" />
-            )}
+            <ArtworkImage
+              src={playerState.artworkUrl}
+              alt={playerState.title}
+              videoId={playerState.videoId}
+              fallbackIconClassName="h-[24px] w-[24px] text-on-surface-variant"
+            />
           </motion.div>
 
           <div data-tauri-drag-region className="min-w-0 flex-1">
@@ -576,15 +457,6 @@ const WidgetMiniPlayer: React.FC = () => {
           </div>
 
           <div className="flex shrink-0 items-center gap-[4px]">
-            <button
-              type="button"
-              onClick={handleToggleDockMode}
-              title="Dock Floating Pill"
-              aria-label="Dock Floating Pill"
-              className="flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant transition-colors hover:text-on-surface"
-            >
-              <Pin className="h-[13px] w-[13px]" />
-            </button>
             <button
               type="button"
               onClick={() => showMainWindow()}

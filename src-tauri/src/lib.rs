@@ -52,6 +52,7 @@ fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
     index: None,
     query: None,
     browse_id: None,
+    continuation: None,
     request_tag: None,
   };
   if let Err(error) = eval_ytm_action(app, &action) {
@@ -68,7 +69,6 @@ fn position_widget_window(widget_window: &WebviewWindow, mode: &WidgetMode) {
 
   let target_size = match mode {
     WidgetMode::Tray => Size::Logical(LogicalSize::new(384.0, 176.0)),
-    WidgetMode::Pill => Size::Logical(LogicalSize::new(364.0, 96.0)),
     WidgetMode::Flyout => Size::Logical(LogicalSize::new(388.0, 330.0)),
   };
   let _ = widget_window.set_size(target_size);
@@ -82,7 +82,7 @@ fn position_widget_window(widget_window: &WebviewWindow, mode: &WidgetMode) {
         let _ = widget_window.move_window_constrained(Position::BottomRight);
       }
     }
-    WidgetMode::Pill | WidgetMode::Flyout => {
+    WidgetMode::Flyout => {
       let _ = widget_window.move_window_constrained(Position::BottomRight);
     }
   }
@@ -149,17 +149,29 @@ fn ytm_report_state(
     return Err("State updates are locked to the YTM engine webview".to_string());
   }
   let next_tooltip = format_tray_tooltip(&state);
-  let tooltip_changed = {
+  let (tooltip_changed, should_auto_hide_signin) = {
     let mut guard = app_state
       .lock()
       .map_err(|error| format!("State lock error: {error}"))?;
+    let was_signed_in = guard.player_state.is_signed_in;
+    let auto_hide = !was_signed_in && state.is_signed_in && guard.ytm_window_visible;
     let changed = guard.last_tray_tooltip != next_tooltip;
     if changed {
       guard.last_tray_tooltip = next_tooltip.clone();
     }
+    if auto_hide {
+      guard.ytm_window_visible = false;
+    }
     guard.player_state = state.clone();
-    changed
+    (changed, auto_hide)
   };
+
+  if should_auto_hide_signin {
+    if let Some(ytm_window) = app.get_webview_window(YTM_WINDOW_LABEL) {
+      let _ = ytm_window.hide();
+    }
+    let _ = app.emit_to(MAIN_WINDOW_LABEL, "ytm-window-visibility", false);
+  }
 
   if tooltip_changed {
     if let Some(tray) = app.tray_by_id("betterytm-tray") {
@@ -202,7 +214,7 @@ fn ytm_report_innertube(
   if webview.label() != YTM_WINDOW_LABEL {
     return Err("Innertube payloads are locked to the YTM engine webview".to_string());
   }
-  {
+  if report.error.is_none() && report.request_tag != "search-suggestions" {
     let mut guard = app_state
       .lock()
       .map_err(|error| format!("State lock error: {error}"))?;
@@ -222,6 +234,18 @@ fn ytm_control(app: AppHandle, action: YtmControlAction) -> Result<(), String> {
   eval_ytm_action(&app, &action)
 }
 
+fn ensure_ytm_on_music_home(ytm_window: &WebviewWindow) {
+  let on_music = ytm_window
+    .url()
+    .map(|url| url.host_str() == Some("music.youtube.com"))
+    .unwrap_or(false);
+  if !on_music {
+    if let Ok(music_url) = "https://music.youtube.com".parse::<tauri::Url>() {
+      let _ = ytm_window.navigate(music_url);
+    }
+  }
+}
+
 #[tauri::command]
 fn ytm_toggle_window(
   app: AppHandle,
@@ -237,6 +261,8 @@ fn ytm_toggle_window(
   let next_visible = visible.unwrap_or(!currently_visible);
 
   if next_visible {
+    let _ = ytm_window.set_size(Size::Logical(LogicalSize::new(520.0, 680.0)));
+    let _ = ytm_window.center();
     ytm_window
       .show()
       .map_err(|error| format!("Failed to show ytm window: {error}"))?;
@@ -245,6 +271,8 @@ fn ytm_toggle_window(
     ytm_window
       .hide()
       .map_err(|error| format!("Failed to hide ytm window: {error}"))?;
+    ensure_ytm_on_music_home(&ytm_window);
+    let _ = ytm_window.set_size(Size::Logical(LogicalSize::new(1100.0, 760.0)));
   }
 
   {
@@ -358,7 +386,7 @@ fn taskbar_hover_enter(
     (guard.widget_visible, guard.widget_mode.clone())
   };
 
-  if is_visible && (current_mode == WidgetMode::Pill || current_mode == WidgetMode::Flyout) {
+  if is_visible && current_mode == WidgetMode::Flyout {
     return Ok(());
   }
 
@@ -466,11 +494,15 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
     .expect("valid static YouTube Music URL");
 
   let ytm_window = WebviewWindowBuilder::new(app, YTM_WINDOW_LABEL, WebviewUrl::External(ytm_url))
-    .title("BetterYTM — YouTube Music Engine & Sign-In")
+    .title("Sign In — BetterYTM")
     .inner_size(1100.0, 760.0)
+    .center()
     .visible(false)
+    .focused(false)
+    .skip_taskbar(true)
     .user_agent(CHROME_USER_AGENT)
     .data_directory(data_dir)
+    .additional_browser_args("--renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=256")
     .initialization_script(include_str!("ytm_bridge.js"))
     .build()?;
 
@@ -480,6 +512,7 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
       api.prevent_close();
       if let Some(window) = app_handle.get_webview_window(YTM_WINDOW_LABEL) {
         let _ = window.hide();
+        ensure_ytm_on_music_home(&window);
       }
       if let Some(state_handle) = app_handle.try_state::<Mutex<AppState>>() {
         if let Ok(mut guard) = state_handle.lock() {
@@ -526,8 +559,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     true,
     None::<&str>,
   )?;
-  let toggle_pill_item =
-    MenuItem::with_id(app, "toggle-pill", "Toggle Floating Pill", true, None::<&str>)?;
   let toggle_media_keys_item = MenuItem::with_id(
     app,
     "toggle-media-keys",
@@ -547,7 +578,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     &[
       &show_main_item,
       &toggle_taskbar_bar_item,
-      &toggle_pill_item,
       &toggle_media_keys_item,
       &play_pause_item,
       &next_item,
@@ -572,19 +602,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         let next = !taskbar_dock::is_dock_enabled();
         let applied = taskbar_dock::set_dock_enabled(app_handle, next);
         let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "taskbar-bar-enabled", applied);
-      }
-      "toggle-pill" => {
-        let (is_visible, is_pill) = app_handle
-          .try_state::<Mutex<AppState>>()
-          .and_then(|state| {
-            state
-              .lock()
-              .ok()
-              .map(|guard| (guard.widget_visible, guard.widget_mode == WidgetMode::Pill))
-          })
-          .unwrap_or((false, false));
-        let next_visible = !(is_visible && is_pill);
-        let _ = set_widget_visibility(app_handle, next_visible, WidgetMode::Pill);
       }
       "toggle-media-keys" => {
         let currently_enabled = app_handle

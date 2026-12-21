@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "motion/react";
-import { Disc3, Home, Library, Search } from "lucide-react";
+import { Home, Library, Search } from "lucide-react";
 import type { NavigationTab } from "../types/player";
 
 interface NavigationRailProps {
@@ -15,7 +15,6 @@ interface RailEntry {
 }
 
 const RAIL_ITEMS: RailEntry[] = [
-  { id: "player", label: "Player", icon: Disc3 },
   { id: "home", label: "Home", icon: Home },
   { id: "search", label: "Search", icon: Search },
   { id: "library", label: "Library", icon: Library },

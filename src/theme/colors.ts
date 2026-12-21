@@ -2,23 +2,75 @@ import {
   Hct,
   MaterialDynamicColors,
   QuantizerCelebi,
-  SchemeExpressive,
+  SchemeTonalSpot,
   Score,
   argbFromRgb,
   hexFromArgb,
 } from "@material/material-color-utilities";
 import { DynamicPaletteTokens } from "../types/player";
 
-export const DEFAULT_SEED_ARGB = 0xffff4d6d;
+export const DEFAULT_SEED_ARGB = 0xffff0033;
 
 const dynamicColors = new MaterialDynamicColors();
+
+interface NeutralSurfaceTokens {
+  surface: string;
+  surfaceDim: string;
+  surfaceBright: string;
+  surfaceContainerLowest: string;
+  surfaceContainerLow: string;
+  surfaceContainer: string;
+  surfaceContainerHigh: string;
+  surfaceContainerHighest: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  outline: string;
+  outlineVariant: string;
+  error: string;
+  onError: string;
+}
+
+const GOOGLE_DARK_NEUTRALS: NeutralSurfaceTokens = {
+  surface: "#0f0f0f",
+  surfaceDim: "#0a0a0a",
+  surfaceBright: "#2a2a2d",
+  surfaceContainerLowest: "#0a0a0a",
+  surfaceContainerLow: "#161618",
+  surfaceContainer: "#1c1c1e",
+  surfaceContainerHigh: "#252528",
+  surfaceContainerHighest: "#303034",
+  onSurface: "#f1f1f1",
+  onSurfaceVariant: "#aaaaaa",
+  outline: "#66666c",
+  outlineVariant: "#2e2e32",
+  error: "#f28b82",
+  onError: "#5f1411",
+};
+
+const GOOGLE_LIGHT_NEUTRALS: NeutralSurfaceTokens = {
+  surface: "#f8f9fa",
+  surfaceDim: "#e8eaed",
+  surfaceBright: "#ffffff",
+  surfaceContainerLowest: "#ffffff",
+  surfaceContainerLow: "#ffffff",
+  surfaceContainer: "#f1f3f4",
+  surfaceContainerHigh: "#e8eaed",
+  surfaceContainerHighest: "#dadce0",
+  onSurface: "#202124",
+  onSurfaceVariant: "#5f6368",
+  outline: "#80868b",
+  outlineVariant: "#dadce0",
+  error: "#d93025",
+  onError: "#ffffff",
+};
 
 export function generateExpressivePalette(
   seedArgb: number,
   isDark: boolean
 ): DynamicPaletteTokens {
   const sourceHct = Hct.fromInt(seedArgb);
-  const scheme = new SchemeExpressive(sourceHct, isDark, 0.0, "2025");
+  const scheme = new SchemeTonalSpot(sourceHct, isDark, 0.0);
+  const neutrals = isDark ? GOOGLE_DARK_NEUTRALS : GOOGLE_LIGHT_NEUTRALS;
 
   return {
     primary: hexFromArgb(dynamicColors.primary().getArgb(scheme)),
@@ -33,20 +85,7 @@ export function generateExpressivePalette(
     onTertiary: hexFromArgb(dynamicColors.onTertiary().getArgb(scheme)),
     tertiaryContainer: hexFromArgb(dynamicColors.tertiaryContainer().getArgb(scheme)),
     onTertiaryContainer: hexFromArgb(dynamicColors.onTertiaryContainer().getArgb(scheme)),
-    surface: hexFromArgb(dynamicColors.surface().getArgb(scheme)),
-    surfaceDim: hexFromArgb(dynamicColors.surfaceDim().getArgb(scheme)),
-    surfaceBright: hexFromArgb(dynamicColors.surfaceBright().getArgb(scheme)),
-    surfaceContainerLowest: hexFromArgb(dynamicColors.surfaceContainerLowest().getArgb(scheme)),
-    surfaceContainerLow: hexFromArgb(dynamicColors.surfaceContainerLow().getArgb(scheme)),
-    surfaceContainer: hexFromArgb(dynamicColors.surfaceContainer().getArgb(scheme)),
-    surfaceContainerHigh: hexFromArgb(dynamicColors.surfaceContainerHigh().getArgb(scheme)),
-    surfaceContainerHighest: hexFromArgb(dynamicColors.surfaceContainerHighest().getArgb(scheme)),
-    onSurface: hexFromArgb(dynamicColors.onSurface().getArgb(scheme)),
-    onSurfaceVariant: hexFromArgb(dynamicColors.onSurfaceVariant().getArgb(scheme)),
-    outline: hexFromArgb(dynamicColors.outline().getArgb(scheme)),
-    outlineVariant: hexFromArgb(dynamicColors.outlineVariant().getArgb(scheme)),
-    error: hexFromArgb(dynamicColors.error().getArgb(scheme)),
-    onError: hexFromArgb(dynamicColors.onError().getArgb(scheme)),
+    ...neutrals,
   };
 }
 
@@ -152,8 +191,9 @@ function loadCrossOriginImage(sourceUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("Artwork image load failed"));
-    image.src = sourceUrl;
+    image.src = sourceUrl.startsWith("//") ? `https:${sourceUrl}` : sourceUrl;
   });
 }

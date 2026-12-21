@@ -7,23 +7,23 @@ import {
   Minimize2,
   Minus,
   Moon,
-  PictureInPicture2,
   ShieldAlert,
   ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
 import type { AudioIsolationStatus } from "../types/player";
+import ArtworkImage from "./ArtworkImage";
 
 interface TitleBarProps {
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
   isSignedIn: boolean;
+  accountName?: string | null;
+  accountAvatarUrl?: string | null;
   engineReady: boolean;
   ytmWindowVisible: boolean;
-  onToggleYtmWindow: () => void;
-  widgetVisible: boolean;
-  onToggleMiniPill: () => void;
+  onOpenSignIn: () => void;
   audioIsolation: AudioIsolationStatus;
   onOpenAudioIsolation: () => void;
 }
@@ -33,11 +33,11 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
     isDarkMode,
     onToggleDarkMode,
     isSignedIn,
+    accountName,
+    accountAvatarUrl,
     engineReady,
     ytmWindowVisible,
-    onToggleYtmWindow,
-    widgetVisible,
-    onToggleMiniPill,
+    onOpenSignIn,
     audioIsolation,
     onOpenAudioIsolation,
   } = props;
@@ -110,9 +110,24 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
         <span data-tauri-drag-region className="text-[14px] font-bold tracking-tight text-on-surface">
           BetterYTM
         </span>
-        <span className="rounded-full bg-surface-container-high px-[8px] py-[2px] text-[11px] font-medium text-on-surface-variant">
-          {engineReady ? (isSignedIn ? "Signed In" : "Guest Engine") : "Starting Engine"}
-        </span>
+        {engineReady && isSignedIn && (accountAvatarUrl || accountName) ? (
+          <span className="flex items-center gap-[6px] rounded-full bg-surface-container-high py-[2px] pr-[10px] pl-[3px] text-[11px] font-semibold text-on-surface">
+            {accountAvatarUrl ? (
+              <span className="h-[20px] w-[20px] shrink-0 overflow-hidden rounded-full bg-surface-container-highest">
+                <ArtworkImage
+                  src={accountAvatarUrl}
+                  alt={accountName || "Account"}
+                  fallbackIconClassName="h-[11px] w-[11px] text-on-surface-variant"
+                />
+              </span>
+            ) : null}
+            <span className="max-w-[140px] truncate">{accountName || "Signed In"}</span>
+          </span>
+        ) : (
+          <span className="rounded-full bg-surface-container-high px-[8px] py-[2px] text-[11px] font-medium text-on-surface-variant">
+            {engineReady ? (isSignedIn ? "Signed In" : "Guest") : "Connecting"}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-[6px]">
@@ -136,27 +151,16 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
           <span>{audioIsolation.mediaKeys.enabled ? "Audio Lock" : "Keys Off"}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleMiniPill}
-          className={
-            widgetVisible
-              ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-primary-container px-[12px] text-[12px] font-semibold text-on-primary-container transition-opacity hover:opacity-90"
-              : "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[12px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
-          }
-        >
-          <PictureInPicture2 className="h-[13px] w-[13px]" />
-          <span>{widgetVisible ? "Hide Pill" : "Mini Pill"}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleYtmWindow}
-          className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-secondary-container px-[12px] text-[12px] font-semibold text-on-secondary-container transition-opacity hover:opacity-90"
-        >
-          <ExternalLink className="h-[13px] w-[13px]" />
-          <span>{ytmWindowVisible ? "Hide Engine" : isSignedIn ? "Engine / Account" : "Sign In"}</span>
-        </button>
+        {!isSignedIn || ytmWindowVisible ? (
+          <button
+            type="button"
+            onClick={onOpenSignIn}
+            className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-secondary-container px-[12px] text-[12px] font-semibold text-on-secondary-container transition-opacity hover:opacity-90"
+          >
+            <ExternalLink className="h-[13px] w-[13px]" />
+            <span>{ytmWindowVisible ? "Close Sign In" : "Sign In"}</span>
+          </button>
+        ) : null}
 
         <button
           type="button"

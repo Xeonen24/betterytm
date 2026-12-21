@@ -7,7 +7,6 @@ use std::collections::HashMap;
 #[serde(rename_all = "camelCase")]
 pub enum WidgetMode {
   Tray,
-  Pill,
   Flyout,
 }
 
@@ -24,6 +23,12 @@ pub struct PlayerState {
   pub title: String,
   pub artist: String,
   pub album: String,
+  #[serde(default)]
+  pub release_year: Option<String>,
+  #[serde(default)]
+  pub artist_browse_id: Option<String>,
+  #[serde(default)]
+  pub album_browse_id: Option<String>,
   pub artwork_url: String,
   pub is_playing: bool,
   pub current_time: f64,
@@ -44,6 +49,8 @@ pub struct InnertubeReport {
   pub request_tag: String,
   pub browse_id: Option<String>,
   pub query: Option<String>,
+  #[serde(default)]
+  pub error: Option<String>,
   pub payload: Value,
 }
 
@@ -60,6 +67,8 @@ pub struct YtmControlAction {
   pub index: Option<usize>,
   pub query: Option<String>,
   pub browse_id: Option<String>,
+  #[serde(default)]
+  pub continuation: Option<String>,
   pub request_tag: Option<String>,
 }
 

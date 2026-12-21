@@ -45,7 +45,9 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
   const [trackWidth, setTrackWidth] = useState<number>(320);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
+  const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
   const [phaseRadians, setPhaseRadians] = useState<number>(0);
+  const pendingSeekTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const element = trackRef.current;
@@ -71,8 +73,10 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
 
     const tick = (timestamp: number) => {
       const deltaSeconds = (timestamp - previousTimestamp) / 1000;
-      previousTimestamp = timestamp;
-      setPhaseRadians((previous) => (previous - deltaSeconds * 3.4) % (Math.PI * 200));
+      if (deltaSeconds >= 0.033) {
+        previousTimestamp = timestamp;
+        setPhaseRadians((previous) => (previous - deltaSeconds * 3.4) % (Math.PI * 200));
+      }
       animationFrameId = requestAnimationFrame(tick);
     };
 
@@ -80,15 +84,36 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
     return () => cancelAnimationFrame(animationFrameId);
   }, [isPlaying]);
 
+  useEffect(() => {
+    if (pendingSeekTime === null) return;
+    if (Math.abs(currentTime - pendingSeekTime) <= 2.2) {
+      setPendingSeekTime(null);
+      if (pendingSeekTimerRef.current !== null) {
+        window.clearTimeout(pendingSeekTimerRef.current);
+        pendingSeekTimerRef.current = null;
+      }
+    }
+  }, [currentTime, pendingSeekTime]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingSeekTimerRef.current !== null) {
+        window.clearTimeout(pendingSeekTimerRef.current);
+      }
+    };
+  }, []);
+
+  const displayedCurrentTime = pendingSeekTime !== null ? pendingSeekTime : currentTime;
+
   const effectiveFraction = useMemo(() => {
     if (dragFraction !== null) {
       return Math.max(0, Math.min(1, dragFraction));
     }
     if (duration <= 0) return 0;
-    return Math.max(0, Math.min(1, currentTime / duration));
-  }, [currentTime, dragFraction, duration]);
+    return Math.max(0, Math.min(1, displayedCurrentTime / duration));
+  }, [displayedCurrentTime, dragFraction, duration]);
 
-  const displayTime = dragFraction !== null ? effectiveFraction * duration : currentTime;
+  const displayTime = dragFraction !== null ? effectiveFraction * duration : displayedCurrentTime;
   const activeWidthPx = Math.max(0, Math.min(trackWidth, effectiveFraction * trackWidth));
   const waveAmplitude = isPlaying || isDragging ? WAVE_AMPLITUDE_PLAYING : WAVE_AMPLITUDE_PAUSED;
 
@@ -123,7 +148,16 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
     setIsDragging(false);
     setDragFraction(null);
     if (duration > 0) {
-      onSeek(finalFraction * duration);
+      const targetSeconds = finalFraction * duration;
+      setPendingSeekTime(targetSeconds);
+      if (pendingSeekTimerRef.current !== null) {
+        window.clearTimeout(pendingSeekTimerRef.current);
+      }
+      pendingSeekTimerRef.current = window.setTimeout(() => {
+        setPendingSeekTime(null);
+        pendingSeekTimerRef.current = null;
+      }, 1800);
+      onSeek(targetSeconds);
     }
   };
 
@@ -143,7 +177,7 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
         className="group relative flex h-[28px] w-full cursor-pointer items-center"
       >
         <div
-          className="absolute right-0 h-[4px] rounded-full bg-surface-container-highest transition-all"
+          className="absolute right-0 h-[4px] rounded-full bg-surface-container-highest"
           style={{ left: `${Math.min(trackWidth, activeWidthPx + 6)}px` }}
         />
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import {
-  DEFAULT_DARK_PALETTE,
   DEFAULT_SEED_ARGB,
   applyPaletteToDocument,
   extractSeedArgbFromArtwork,
@@ -15,10 +14,6 @@ export function useDynamicTrackTheme(
 ): void {
   const seedArgbRef = useRef<number>(DEFAULT_SEED_ARGB);
   const lastArtworkKeyRef = useRef<string>("");
-
-  useEffect(() => {
-    applyPaletteToDocument(DEFAULT_DARK_PALETTE);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;

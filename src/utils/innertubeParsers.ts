@@ -1,5 +1,6 @@
 import type {
   BrowseCardItem,
+  BrowseChip,
   BrowseSection,
   LyricsData,
   LyricsLine,
@@ -36,15 +37,41 @@ function extractRunsText(node: unknown): string {
     .join("");
 }
 
+function normalizeImageUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("//")) {
+    return `https:${trimmed}`;
+  }
+  return trimmed;
+}
+
 function extractBestThumbnail(thumbnailNode: unknown): string {
   const root = asRecord(thumbnailNode);
   if (!root) return "";
-  const musicThumb = asRecord(root.musicThumbnailRenderer);
-  const thumbSource = musicThumb ? asRecord(musicThumb.thumbnail) : root;
+  const musicThumb =
+    asRecord(root.musicThumbnailRenderer) ??
+    asRecord(root.croppedSquareThumbnailRenderer);
+  const thumbSource = musicThumb
+    ? asRecord(musicThumb.thumbnail)
+    : asRecord(root.thumbnail) ?? root;
   const thumbnails = asArray(thumbSource?.thumbnails);
   if (thumbnails.length === 0) return "";
-  const lastThumb = asRecord(thumbnails[thumbnails.length - 1]);
-  return lastThumb && typeof lastThumb.url === "string" ? lastThumb.url : "";
+
+  let bestUrl = "";
+  let bestArea = -1;
+  for (const entry of thumbnails) {
+    const thumbRecord = asRecord(entry);
+    if (!thumbRecord || typeof thumbRecord.url !== "string") continue;
+    const width = typeof thumbRecord.width === "number" ? thumbRecord.width : 0;
+    const height = typeof thumbRecord.height === "number" ? thumbRecord.height : 0;
+    const area = width * height;
+    if (area >= bestArea) {
+      bestArea = area;
+      bestUrl = normalizeImageUrl(thumbRecord.url);
+    }
+  }
+  return bestUrl;
 }
 
 function extractWatchEndpoint(endpointNode: unknown): {
@@ -83,18 +110,97 @@ function extractBrowseId(endpointNode: unknown): string | null {
   return null;
 }
 
+function extractFirstRunNavigation(textNode: unknown): unknown {
+  const record = asRecord(textNode);
+  const runs = asArray(record?.runs);
+  for (const run of runs) {
+    const runRecord = asRecord(run);
+    if (runRecord?.navigationEndpoint) {
+      return runRecord.navigationEndpoint;
+    }
+  }
+  return null;
+}
+
+function unwrapSectionEntries(rawSections: unknown[]): JsonRecord[] {
+  const flattened: JsonRecord[] = [];
+  for (const rawSection of rawSections) {
+    const section = asRecord(rawSection);
+    if (!section) continue;
+    const itemSection = asRecord(section.itemSectionRenderer);
+    if (itemSection) {
+      flattened.push(...unwrapSectionEntries(asArray(itemSection.contents)));
+      continue;
+    }
+    flattened.push(section);
+  }
+  return flattened;
+}
+
 export interface ParsedNextResult {
   queueItems: QueueItem[];
   lyricsBrowseId: string | null;
   relatedBrowseId: string | null;
+  currentVideoId: string | null;
+  isContinuation?: boolean;
 }
 
 export function parseNextPayload(payload: unknown): ParsedNextResult {
   const root = asRecord(payload);
   if (!root) {
-    return { queueItems: [], lyricsBrowseId: null, relatedBrowseId: null };
+    return {
+      queueItems: [],
+      lyricsBrowseId: null,
+      relatedBrowseId: null,
+      currentVideoId: null,
+      isContinuation: false,
+    };
   }
 
+  // Handle YTM Auto-play continuation payloads (playlistPanelContinuation)
+  const contContents = asRecord(root.continuationContents);
+  const panelContinuation = asRecord(contContents?.playlistPanelContinuation);
+  if (panelContinuation) {
+    const contItems = asArray(panelContinuation.contents);
+    const queueItems: QueueItem[] = [];
+    for (const rawItem of contItems) {
+      const itemRecord = asRecord(rawItem);
+      const panelVideo =
+        asRecord(itemRecord?.playlistPanelVideoRenderer) ??
+        asRecord(
+          asRecord(asRecord(itemRecord?.playlistPanelVideoWrapperRenderer)?.primaryRenderer)
+            ?.playlistPanelVideoRenderer
+        );
+      if (!panelVideo) continue;
+      const navigation = extractWatchEndpoint(panelVideo.navigationEndpoint);
+      const videoId =
+        typeof panelVideo.videoId === "string"
+          ? panelVideo.videoId
+          : navigation.videoId ?? "";
+      if (!videoId) continue;
+      queueItems.push({
+        videoId,
+        playlistId: navigation.playlistId,
+        title: extractRunsText(panelVideo.title) || "Unknown Track",
+        artist: extractRunsText(panelVideo.longBylineText) || extractRunsText(panelVideo.shortBylineText),
+        durationText: extractRunsText(panelVideo.lengthText),
+        artworkUrl: extractBestThumbnail(panelVideo.thumbnail),
+        selected: Boolean(panelVideo.selected),
+        index: queueItems.length,
+        isAutomix: true,
+      });
+    }
+    return {
+      queueItems,
+      lyricsBrowseId: null,
+      relatedBrowseId: null,
+      currentVideoId: null,
+      isContinuation: true,
+    };
+  }
+
+  const currentVideoEndpoint = asRecord(root.currentVideoEndpoint);
+  const watchFromRoot = extractWatchEndpoint(currentVideoEndpoint);
   const contents = asRecord(root.contents);
   const watchRenderer = asRecord(contents?.singleColumnMusicWatchNextResultsRenderer);
   const tabbed = asRecord(watchRenderer?.tabbedRenderer);
@@ -104,6 +210,7 @@ export function parseNextPayload(payload: unknown): ParsedNextResult {
   const queueItems: QueueItem[] = [];
   let lyricsBrowseId: string | null = null;
   let relatedBrowseId: string | null = null;
+  let currentVideoId: string | null = watchFromRoot.videoId;
 
   for (const rawTab of tabs) {
     const tabWrapper = asRecord(rawTab);
@@ -114,7 +221,7 @@ export function parseNextPayload(payload: unknown): ParsedNextResult {
     const tabTitle = typeof tabRenderer.title === "string" ? tabRenderer.title.toLowerCase() : "";
     if (browseId && (browseId.startsWith("MPLYt") || tabTitle.includes("lyric"))) {
       lyricsBrowseId = browseId;
-    } else if (browseId && tabTitle.includes("related")) {
+    } else if (browseId && (browseId.startsWith("MPTRt") || tabTitle.includes("related"))) {
       relatedBrowseId = browseId;
     }
 
@@ -124,13 +231,14 @@ export function parseNextPayload(payload: unknown): ParsedNextResult {
     const playlistPanel = asRecord(queueContent?.playlistPanelRenderer);
     const panelItems = asArray(playlistPanel?.contents);
 
-    panelItems.forEach((rawItem, itemIndex) => {
+    panelItems.forEach((rawItem) => {
       const itemRecord = asRecord(rawItem);
       const panelVideo =
         asRecord(itemRecord?.playlistPanelVideoRenderer) ??
-        asRecord(asRecord(itemRecord?.playlistPanelVideoWrapperRenderer)?.primaryRenderer &&
+        asRecord(
           asRecord(asRecord(itemRecord?.playlistPanelVideoWrapperRenderer)?.primaryRenderer)
-            ?.playlistPanelVideoRenderer);
+            ?.playlistPanelVideoRenderer
+        );
 
       if (!panelVideo) return;
 
@@ -142,6 +250,11 @@ export function parseNextPayload(payload: unknown): ParsedNextResult {
 
       if (!videoId) return;
 
+      const isSelected = Boolean(panelVideo.selected);
+      if (isSelected) {
+        currentVideoId = videoId;
+      }
+
       queueItems.push({
         videoId,
         playlistId: navigation.playlistId,
@@ -149,13 +262,56 @@ export function parseNextPayload(payload: unknown): ParsedNextResult {
         artist: extractRunsText(panelVideo.longBylineText) || extractRunsText(panelVideo.shortBylineText),
         durationText: extractRunsText(panelVideo.lengthText),
         artworkUrl: extractBestThumbnail(panelVideo.thumbnail),
-        selected: Boolean(panelVideo.selected),
-        index: itemIndex,
+        selected: isSelected,
+        index: queueItems.length,
+        isAutomix: Boolean(panelVideo.betterytmIsAutomix),
       });
     });
   }
 
-  return { queueItems, lyricsBrowseId, relatedBrowseId };
+  return {
+    queueItems,
+    lyricsBrowseId,
+    relatedBrowseId,
+    currentVideoId,
+  };
+}
+
+export function parseLrcLyrics(lrcText: string, source: string): LyricsData | null {
+  const rawLines = lrcText.split(/\r?\n/);
+  const timedLines: LyricsLine[] = [];
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith("[")) continue;
+    const closeBracket = trimmed.indexOf("]");
+    if (closeBracket <= 1) continue;
+
+    const timestampPart = trimmed.slice(1, closeBracket);
+    const textPart = trimmed.slice(closeBracket + 1).trim();
+    if (!textPart) continue;
+
+    const colonIndex = timestampPart.indexOf(":");
+    if (colonIndex <= 0) continue;
+    const minutes = Number(timestampPart.slice(0, colonIndex));
+    const seconds = Number(timestampPart.slice(colonIndex + 1));
+    if (!Number.isFinite(minutes) || !Number.isFinite(seconds)) continue;
+
+    const startMs = Math.round((minutes * 60 + seconds) * 1000);
+    timedLines.push({ text: textPart, startMs });
+  }
+
+  if (timedLines.length === 0) {
+    return null;
+  }
+
+  timedLines.sort((left, right) => (left.startMs ?? 0) - (right.startMs ?? 0));
+  return {
+    lines: timedLines,
+    plainText: timedLines.map((line) => line.text).join("\n"),
+    source,
+    isSynced: true,
+  };
 }
 
 export function parseLyricsPayload(payload: unknown): LyricsData | null {
@@ -252,9 +408,18 @@ function parseResponsiveListItem(
   )?.musicPlayButtonRenderer;
   const playNav = asRecord(overlayPlay)?.playNavigationEndpoint;
   const directNav = renderer.navigationEndpoint;
+  const firstRunNav = extractFirstRunNavigation(firstCol?.text);
 
-  const watchInfo = extractWatchEndpoint(playNav ?? directNav);
-  const browseId = extractBrowseId(directNav);
+  const playWatch = extractWatchEndpoint(playNav);
+  const directWatch = extractWatchEndpoint(directNav);
+  const runWatch = extractWatchEndpoint(firstRunNav);
+  const playlistItemData = asRecord(renderer.playlistItemData);
+  const itemVideoId =
+    typeof playlistItemData?.videoId === "string" ? playlistItemData.videoId : null;
+
+  const videoId = playWatch.videoId ?? directWatch.videoId ?? runWatch.videoId ?? itemVideoId;
+  const playlistId = playWatch.playlistId ?? directWatch.playlistId ?? runWatch.playlistId;
+  const browseId = extractBrowseId(directNav) ?? extractBrowseId(firstRunNav);
 
   let kind: SearchResultItem["kind"] = "song";
   if (subtitleLower.includes("video")) kind = "video";
@@ -267,10 +432,10 @@ function parseResponsiveListItem(
   const durationText = extractRunsText(firstFixed?.text);
 
   return {
-    id: watchInfo.videoId ?? browseId ?? `${fallbackIdPrefix}-${itemIndex}`,
+    id: videoId ?? playlistId ?? browseId ?? `${fallbackIdPrefix}-${itemIndex}`,
     kind,
-    videoId: watchInfo.videoId,
-    playlistId: watchInfo.playlistId,
+    videoId,
+    playlistId,
     browseId,
     title,
     subtitle,
@@ -287,28 +452,57 @@ export function parseSearchPayload(payload: unknown): SearchResultItem[] {
   const tabbedSearch = asRecord(contents?.tabbedSearchResultsRenderer);
   const tabs = asArray(tabbedSearch?.tabs);
   const firstTab = asRecord(asRecord(tabs[0])?.tabRenderer);
-  const sectionList = asRecord(asRecord(firstTab?.content)?.sectionListRenderer);
-  const sections = asArray(sectionList?.contents);
+  const sectionList = asRecord(
+    asRecord(firstTab?.content)?.sectionListRenderer ?? contents?.sectionListRenderer
+  );
+  const sections = unwrapSectionEntries(asArray(sectionList?.contents));
 
   const results: SearchResultItem[] = [];
 
-  for (const rawSection of sections) {
-    const section = asRecord(rawSection);
-    if (!section) continue;
-
+  for (const section of sections) {
     const cardShelf = asRecord(section.musicCardShelfRenderer);
     if (cardShelf) {
       const title = extractRunsText(cardShelf.title);
       const subtitle = extractRunsText(cardShelf.subtitle);
-      const onTap = cardShelf.onTap;
-      const watchInfo = extractWatchEndpoint(onTap);
-      const browseId = extractBrowseId(onTap);
-      if (title && (watchInfo.videoId || watchInfo.playlistId || browseId)) {
+      const titleNav = extractFirstRunNavigation(cardShelf.title);
+      const buttons = asArray(cardShelf.buttons);
+      const firstButton = asRecord(buttons[0]);
+      const buttonNav =
+        asRecord(firstButton?.buttonRenderer)?.command ??
+        asRecord(firstButton?.musicPlayButtonRenderer)?.playNavigationEndpoint;
+      const overlayNav = asRecord(
+        asRecord(asRecord(cardShelf.thumbnailOverlay)?.musicItemThumbnailOverlayRenderer)?.content
+      )?.musicPlayButtonRenderer;
+      const playButtonNav = asRecord(overlayNav)?.playNavigationEndpoint;
+
+      const onTapWatch = extractWatchEndpoint(cardShelf.onTap);
+      const titleWatch = extractWatchEndpoint(titleNav);
+      const buttonWatch = extractWatchEndpoint(buttonNav);
+      const playWatch = extractWatchEndpoint(playButtonNav);
+
+      const videoId =
+        onTapWatch.videoId ?? playWatch.videoId ?? buttonWatch.videoId ?? titleWatch.videoId;
+      const playlistId =
+        onTapWatch.playlistId ??
+        playWatch.playlistId ??
+        buttonWatch.playlistId ??
+        titleWatch.playlistId;
+      const browseId =
+        extractBrowseId(cardShelf.onTap) ??
+        extractBrowseId(titleNav) ??
+        extractBrowseId(buttonNav);
+
+      if (title && (videoId || playlistId || browseId)) {
+        const subtitleLower = subtitle.toLowerCase();
+        let kind: SearchResultItem["kind"] = videoId ? "song" : "playlist";
+        if (subtitleLower.includes("video")) kind = "video";
+        else if (subtitleLower.includes("album")) kind = "album";
+        else if (subtitleLower.includes("artist")) kind = "artist";
         results.push({
-          id: `top-${watchInfo.videoId ?? browseId ?? title}`,
-          kind: watchInfo.videoId ? "song" : "playlist",
-          videoId: watchInfo.videoId,
-          playlistId: watchInfo.playlistId,
+          id: `top-${videoId ?? playlistId ?? browseId ?? title}`,
+          kind,
+          videoId,
+          playlistId,
           browseId,
           title,
           subtitle: subtitle || "Top result",
@@ -316,6 +510,14 @@ export function parseSearchPayload(payload: unknown): SearchResultItem[] {
           durationText: "",
         });
       }
+
+      const nestedContents = asArray(cardShelf.contents);
+      nestedContents.forEach((rawItem, itemIndex) => {
+        const parsed = parseResponsiveListItem(rawItem, "top-item", itemIndex);
+        if (parsed) {
+          results.push(parsed);
+        }
+      });
     }
 
     const musicShelf = asRecord(section.musicShelfRenderer);
@@ -333,6 +535,40 @@ export function parseSearchPayload(payload: unknown): SearchResultItem[] {
   return results;
 }
 
+export function parseSearchSuggestionsPayload(payload: unknown): string[] {
+  const root = asRecord(payload);
+  if (!root) return [];
+
+  const contents = asArray(root.contents);
+  const suggestions: string[] = [];
+  const seen = new Set<string>();
+
+  for (const section of contents) {
+    const sectionRecord = asRecord(section);
+    const suggestionSection = asRecord(sectionRecord?.searchSuggestionsSectionRenderer);
+    if (!suggestionSection) continue;
+    const entries = asArray(suggestionSection.contents);
+    for (const entry of entries) {
+      const entryRecord = asRecord(entry);
+      const suggestionRenderer =
+        asRecord(entryRecord?.searchSuggestionRenderer) ??
+        asRecord(entryRecord?.historySuggestionRenderer);
+      if (!suggestionRenderer) continue;
+      const text = extractRunsText(suggestionRenderer.suggestion).trim();
+      if (!text) continue;
+      const normalized = text.toLowerCase();
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      suggestions.push(text);
+      if (suggestions.length >= 8) {
+        return suggestions;
+      }
+    }
+  }
+
+  return suggestions;
+}
+
 function parseTwoRowItem(itemNode: unknown, itemIndex: number): BrowseCardItem | null {
   const wrapper = asRecord(itemNode);
   const twoRow = asRecord(wrapper?.musicTwoRowItemRenderer);
@@ -342,15 +578,17 @@ function parseTwoRowItem(itemNode: unknown, itemIndex: number): BrowseCardItem |
   if (!title) return null;
 
   const subtitle = extractRunsText(twoRow.subtitle);
+  const titleNav = extractFirstRunNavigation(twoRow.title);
   const watchInfo = extractWatchEndpoint(twoRow.navigationEndpoint);
-  const browseId = extractBrowseId(twoRow.navigationEndpoint);
+  const titleWatch = extractWatchEndpoint(titleNav);
+  const browseId = extractBrowseId(twoRow.navigationEndpoint) ?? extractBrowseId(titleNav);
   const overlayPlay = asRecord(
     asRecord(asRecord(twoRow.thumbnailOverlay)?.musicItemThumbnailOverlayRenderer)?.content
   )?.musicPlayButtonRenderer;
   const overlayWatch = extractWatchEndpoint(asRecord(overlayPlay)?.playNavigationEndpoint);
 
-  const videoId = watchInfo.videoId ?? overlayWatch.videoId;
-  const playlistId = watchInfo.playlistId ?? overlayWatch.playlistId;
+  const videoId = watchInfo.videoId ?? overlayWatch.videoId ?? titleWatch.videoId;
+  const playlistId = watchInfo.playlistId ?? overlayWatch.playlistId ?? titleWatch.playlistId;
 
   return {
     id: videoId ?? playlistId ?? browseId ?? `card-${itemIndex}-${title}`,
@@ -363,39 +601,102 @@ function parseTwoRowItem(itemNode: unknown, itemIndex: number): BrowseCardItem |
   };
 }
 
-export function parseBrowsePayload(payload: unknown): BrowseSection[] {
-  const root = asRecord(payload);
-  if (!root) return [];
+function extractBrowseEndpoint(endpointNode: unknown): {
+  browseId: string | null;
+  params: string | null;
+} {
+  const record = asRecord(endpointNode);
+  if (!record) return { browseId: null, params: null };
+  const browseEndpoint = asRecord(record.browseEndpoint);
+  if (!browseEndpoint) return { browseId: null, params: null };
+  return {
+    browseId: typeof browseEndpoint.browseId === "string" ? browseEndpoint.browseId : null,
+    params: typeof browseEndpoint.params === "string" ? browseEndpoint.params : null,
+  };
+}
 
-  const contents = asRecord(root.contents);
-  const singleColumn = asRecord(contents?.singleColumnBrowseResultsRenderer);
-  const tabs = asArray(singleColumn?.tabs);
-  const firstTab = asRecord(asRecord(tabs[0])?.tabRenderer);
-  const tabContent = asRecord(firstTab?.content);
-  const sectionList = asRecord(tabContent?.sectionListRenderer ?? contents?.sectionListRenderer);
-  const rawSections = asArray(sectionList?.contents);
+function extractContinuationToken(sectionList: JsonRecord | null): string | null {
+  if (!sectionList) return null;
+  const continuations = asArray(sectionList.continuations);
+  for (const entry of continuations) {
+    const entryRecord = asRecord(entry);
+    const nextData = asRecord(entryRecord?.nextContinuationData);
+    if (nextData && typeof nextData.continuation === "string" && nextData.continuation) {
+      return nextData.continuation;
+    }
+    const reloadData = asRecord(entryRecord?.reloadContinuationData);
+    if (reloadData && typeof reloadData.continuation === "string" && reloadData.continuation) {
+      return reloadData.continuation;
+    }
+  }
+  const contents = asArray(sectionList.contents);
+  for (const entry of contents) {
+    const contItem = asRecord(asRecord(entry)?.continuationItemRenderer);
+    const contEndpoint = asRecord(contItem?.continuationEndpoint);
+    const contCommand = asRecord(contEndpoint?.continuationCommand);
+    if (contCommand && typeof contCommand.token === "string" && contCommand.token) {
+      return contCommand.token;
+    }
+  }
+  return null;
+}
 
-  const sections: BrowseSection[] = [];
+function extractHeaderChips(sectionList: JsonRecord | null): BrowseChip[] {
+  const header = asRecord(sectionList?.header);
+  const chipCloud = asRecord(header?.chipCloudRenderer);
+  const rawChips = asArray(chipCloud?.chips);
+  const chips: BrowseChip[] = [];
 
-  for (const rawSection of rawSections) {
-    const section = asRecord(rawSection);
-    if (!section) continue;
+  for (const rawChip of rawChips) {
+    const chipRenderer = asRecord(asRecord(rawChip)?.chipCloudChipRenderer);
+    if (!chipRenderer) continue;
+    const label = extractRunsText(chipRenderer.text).trim();
+    if (!label) continue;
+    const browseInfo = extractBrowseEndpoint(chipRenderer.navigationEndpoint);
+    chips.push({
+      label,
+      browseId: browseInfo.browseId,
+      params: browseInfo.params,
+      isSelected: Boolean(chipRenderer.isSelected),
+    });
+  }
+  return chips;
+}
 
+function parseBrowseSectionsList(rawSections: unknown[]): BrowseSection[] {
+  const sections = unwrapSectionEntries(rawSections);
+  const parsedSections: BrowseSection[] = [];
+
+  for (const section of sections) {
     const carousel = asRecord(section.musicCarouselShelfRenderer);
     if (carousel) {
       const header = asRecord(
         asRecord(carousel.header)?.musicCarouselShelfBasicHeaderRenderer
       );
       const title = extractRunsText(header?.title) || "Mixes & Tracks";
+      const strapline = extractRunsText(header?.strapline) || undefined;
+      const avatarUrl = extractBestThumbnail(header?.thumbnail) || undefined;
+      const moreButton = asRecord(
+        asRecord(header?.moreContentButton)?.buttonRenderer
+      );
+      const moreLabel = extractRunsText(moreButton?.text) || undefined;
+      const moreNav = moreButton?.navigationEndpoint;
+      const moreBrowse = extractBrowseEndpoint(moreNav);
+      const moreWatch = extractWatchEndpoint(moreNav);
+
+      let twoRowCount = 0;
+      let listItemCount = 0;
       const items: BrowseCardItem[] = [];
       asArray(carousel.contents).forEach((entry, entryIndex) => {
         const twoRow = parseTwoRowItem(entry, entryIndex);
         if (twoRow) {
+          twoRowCount += 1;
           items.push(twoRow);
           return;
         }
         const responsive = parseResponsiveListItem(entry, "carousel", entryIndex);
         if (responsive) {
+          listItemCount += 1;
           items.push({
             id: responsive.id,
             title: responsive.title,
@@ -404,11 +705,23 @@ export function parseBrowsePayload(payload: unknown): BrowseSection[] {
             videoId: responsive.videoId,
             playlistId: responsive.playlistId,
             browseId: responsive.browseId,
+            durationText: responsive.durationText || undefined,
           });
         }
       });
       if (items.length > 0) {
-        sections.push({ title, items });
+        parsedSections.push({
+          title,
+          strapline,
+          avatarUrl,
+          layout: listItemCount > twoRowCount ? "rows" : "carousel",
+          moreBrowseId: moreBrowse.browseId,
+          moreParams: moreBrowse.params,
+          moreLabel,
+          playAllVideoId: moreWatch.videoId,
+          playAllPlaylistId: moreWatch.playlistId,
+          items,
+        });
       }
       continue;
     }
@@ -418,6 +731,11 @@ export function parseBrowsePayload(payload: unknown): BrowseSection[] {
       const title = extractRunsText(shelf.title) || "Tracks";
       const items: BrowseCardItem[] = [];
       asArray(shelf.contents).forEach((entry, entryIndex) => {
+        const twoRow = parseTwoRowItem(entry, entryIndex);
+        if (twoRow) {
+          items.push(twoRow);
+          return;
+        }
         const responsive = parseResponsiveListItem(entry, "shelf", entryIndex);
         if (responsive) {
           items.push({
@@ -428,29 +746,148 @@ export function parseBrowsePayload(payload: unknown): BrowseSection[] {
             videoId: responsive.videoId,
             playlistId: responsive.playlistId,
             browseId: responsive.browseId,
+            durationText: responsive.durationText || undefined,
           });
         }
       });
       if (items.length > 0) {
-        sections.push({ title, items });
+        parsedSections.push({ title, layout: "list", items });
+      }
+      continue;
+    }
+
+    const playlistShelf = asRecord(section.musicPlaylistShelfRenderer);
+    if (playlistShelf) {
+      const items: BrowseCardItem[] = [];
+      asArray(playlistShelf.contents).forEach((entry, entryIndex) => {
+        const responsive = parseResponsiveListItem(entry, "playlist", entryIndex);
+        if (responsive) {
+          items.push({
+            id: responsive.id,
+            title: responsive.title,
+            subtitle: responsive.subtitle,
+            artworkUrl: responsive.artworkUrl,
+            videoId: responsive.videoId,
+            playlistId: responsive.playlistId,
+            browseId: responsive.browseId,
+            durationText: responsive.durationText || undefined,
+          });
+        }
+      });
+      if (items.length > 0) {
+        parsedSections.push({ title: "Tracks", layout: "list", items });
       }
       continue;
     }
 
     const grid = asRecord(section.gridRenderer);
     if (grid) {
+      const gridHeader = asRecord(asRecord(grid.header)?.gridHeaderRenderer);
+      const title = extractRunsText(gridHeader?.title) || "Collection";
       const items: BrowseCardItem[] = [];
       asArray(grid.items).forEach((entry, entryIndex) => {
         const twoRow = parseTwoRowItem(entry, entryIndex);
         if (twoRow) {
           items.push(twoRow);
+          return;
+        }
+        const responsive = parseResponsiveListItem(entry, "grid", entryIndex);
+        if (responsive) {
+          items.push({
+            id: responsive.id,
+            title: responsive.title,
+            subtitle: responsive.subtitle,
+            artworkUrl: responsive.artworkUrl,
+            videoId: responsive.videoId,
+            playlistId: responsive.playlistId,
+            browseId: responsive.browseId,
+            durationText: responsive.durationText || undefined,
+          });
         }
       });
       if (items.length > 0) {
-        sections.push({ title: "Library Collection", items });
+        parsedSections.push({ title, layout: "grid", items });
       }
     }
   }
 
-  return sections;
+  return parsedSections;
+}
+
+export interface ParsedBrowseResult {
+  sections: BrowseSection[];
+  chips: BrowseChip[];
+  continuation: string | null;
+}
+
+export function parseHomeBrowsePayload(payload: unknown): ParsedBrowseResult {
+  const root = asRecord(payload);
+  if (!root) {
+    return { sections: [], chips: [], continuation: null };
+  }
+
+  const contContents = asRecord(root.continuationContents);
+  const contSectionList = asRecord(contContents?.sectionListContinuation);
+  if (contSectionList) {
+    return {
+      sections: parseBrowseSectionsList(asArray(contSectionList.contents)),
+      chips: [],
+      continuation: extractContinuationToken(contSectionList),
+    };
+  }
+
+  const contents = asRecord(root.contents);
+  const singleColumn = asRecord(contents?.singleColumnBrowseResultsRenderer);
+  const firstTab = asRecord(asRecord(asArray(singleColumn?.tabs)[0])?.tabRenderer);
+  const sectionList = asRecord(
+    asRecord(firstTab?.content)?.sectionListRenderer ?? contents?.sectionListRenderer
+  );
+
+  if (!sectionList) {
+    return {
+      sections: parseBrowsePayload(payload),
+      chips: [],
+      continuation: null,
+    };
+  }
+
+  return {
+    sections: parseBrowseSectionsList(asArray(sectionList.contents)),
+    chips: extractHeaderChips(sectionList),
+    continuation: extractContinuationToken(sectionList),
+  };
+}
+
+export function parseBrowsePayload(payload: unknown): BrowseSection[] {
+  const root = asRecord(payload);
+  if (!root) return [];
+
+  const contents = asRecord(root.contents);
+  const allRawSections: unknown[] = [];
+
+  const singleColumn = asRecord(contents?.singleColumnBrowseResultsRenderer);
+  if (singleColumn) {
+    const firstTab = asRecord(asRecord(asArray(singleColumn.tabs)[0])?.tabRenderer);
+    const sectionList = asRecord(asRecord(firstTab?.content)?.sectionListRenderer);
+    allRawSections.push(...asArray(sectionList?.contents));
+  }
+
+  const twoColumn = asRecord(contents?.twoColumnBrowseResultsRenderer);
+  if (twoColumn) {
+    const secondarySectionList = asRecord(
+      asRecord(twoColumn.secondaryContents)?.sectionListRenderer
+    );
+    allRawSections.push(...asArray(secondarySectionList?.contents));
+
+    const firstTab = asRecord(asRecord(asArray(twoColumn.tabs)[0])?.tabRenderer);
+    const primarySectionList = asRecord(asRecord(firstTab?.content)?.sectionListRenderer);
+    allRawSections.push(...asArray(primarySectionList?.contents));
+  }
+
+  const directSectionList = asRecord(contents?.sectionListRenderer);
+  if (directSectionList) {
+    allRawSections.push(...asArray(directSectionList.contents));
+  }
+
+  return parseBrowseSectionsList(allRawSections);
 }

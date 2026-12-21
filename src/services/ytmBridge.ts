@@ -17,6 +17,19 @@ export async function sendYtmControl(action: YtmControlAction): Promise<void> {
   }
 }
 
+export const YTM_SIGN_IN_URL =
+  "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+
+export async function openYtmSignIn(): Promise<boolean> {
+  try {
+    await invoke("ytm_navigate", { url: YTM_SIGN_IN_URL });
+    return await toggleYtmWindow(true);
+  } catch (error) {
+    console.error("openYtmSignIn failed:", error);
+    return false;
+  }
+}
+
 export async function toggleYtmWindow(visible?: boolean): Promise<boolean> {
   try {
     return await invoke<boolean>("ytm_toggle_window", {

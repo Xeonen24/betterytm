@@ -1,0 +1,482 @@
+import React, { useEffect, useRef } from "react";
+import { ChevronLeft, ChevronRight, Pin, Play, RefreshCw } from "lucide-react";
+import type { BrowseCardItem, BrowseChip, BrowseSection } from "../types/player";
+import ArtworkImage from "./ArtworkImage";
+
+interface HomeViewProps {
+  sections: BrowseSection[];
+  chips: BrowseChip[];
+  activeChipParams: string | null;
+  isSignedIn: boolean;
+  isLoading: boolean;
+  isLoadingMore: boolean;
+  hasMore: boolean;
+  error: string | null;
+  pinnedIds: string[];
+  onSelectChip: (chip: BrowseChip) => void;
+  onRefresh: () => void;
+  onLoadMore: () => void;
+  onSelectCard: (item: BrowseCardItem) => void;
+  onPlayCard: (item: BrowseCardItem) => void;
+  onOpenMore: (section: BrowseSection) => void;
+  onTogglePin: (item: BrowseCardItem) => void;
+  onOpenSignIn: () => void;
+}
+
+interface HomeShelfProps {
+  section: BrowseSection;
+  pinnedIds: string[];
+  onSelectCard: (item: BrowseCardItem) => void;
+  onPlayCard: (item: BrowseCardItem) => void;
+  onOpenMore: (section: BrowseSection) => void;
+  onTogglePin: (item: BrowseCardItem) => void;
+}
+
+function getPinKey(item: BrowseCardItem): string | null {
+  if (item.videoId && !item.browseId) {
+    return null;
+  }
+  if (item.browseId) {
+    return item.browseId;
+  }
+  if (item.playlistId) {
+    return item.playlistId.startsWith("VL") ? item.playlistId : `VL${item.playlistId}`;
+  }
+  return null;
+}
+
+function chunkItems(items: BrowseCardItem[], chunkSize: number): BrowseCardItem[][] {
+  const columns: BrowseCardItem[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    columns.push(items.slice(index, index + chunkSize));
+  }
+  return columns;
+}
+
+const HomeShelf: React.FC<HomeShelfProps> = (props) => {
+  const { section, pinnedIds, onSelectCard, onPlayCard, onOpenMore, onTogglePin } = props;
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  const handleScroll = (direction: -1 | 1) => {
+    const container = scrollerRef.current;
+    if (!container) return;
+    const distance = Math.max(320, container.clientWidth * 0.78);
+    container.scrollBy({ left: direction * distance, behavior: "smooth" });
+  };
+
+  const handlePinClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    item: BrowseCardItem
+  ) => {
+    event.stopPropagation();
+    onTogglePin(item);
+  };
+
+  const isRowsLayout = section.layout === "rows";
+  const hasMoreAction = Boolean(
+    section.moreBrowseId || section.playAllVideoId || section.playAllPlaylistId
+  );
+  const columns = isRowsLayout ? chunkItems(section.items, 4) : [];
+
+  return (
+    <section className="space-y-[14px]">
+      <div className="flex items-end justify-between gap-[12px]">
+        <button
+          type="button"
+          onClick={() => onOpenMore(section)}
+          className="group/heading flex min-w-0 cursor-pointer items-center gap-[12px] text-left focus:outline-none"
+        >
+          {section.avatarUrl ? (
+            <div className="h-[40px] w-[40px] shrink-0 overflow-hidden rounded-full bg-surface-container-highest ring-2 ring-surface-container-high transition-all group-hover/heading:ring-primary/60">
+              <ArtworkImage
+                src={section.avatarUrl}
+                alt={section.title}
+                fallbackIconClassName="h-[18px] w-[18px] text-on-surface-variant opacity-50"
+              />
+            </div>
+          ) : null}
+          <div className="min-w-0">
+            {section.strapline ? (
+              <p className="truncate text-[11px] font-semibold tracking-[0.06em] text-on-surface-variant uppercase">
+                {section.strapline}
+              </p>
+            ) : null}
+            <div className="flex items-center gap-[4px]">
+              <h2 className="truncate text-[24px] leading-[1.15] font-extrabold tracking-tight text-on-surface transition-colors group-hover/heading:text-primary">
+                {section.title}
+              </h2>
+              <ChevronRight className="h-[20px] w-[20px] shrink-0 text-on-surface-variant opacity-0 transition-all group-hover/heading:translate-x-[2px] group-hover/heading:text-primary group-hover/heading:opacity-100" />
+            </div>
+          </div>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-[8px]">
+          {hasMoreAction ? (
+            <button
+              type="button"
+              onClick={() => onOpenMore(section)}
+              className="flex h-[34px] cursor-pointer items-center rounded-full bg-secondary-container px-[16px] text-[12px] font-bold text-on-secondary-container transition-colors hover:bg-primary hover:text-on-primary"
+            >
+              {section.moreLabel || (section.playAllPlaylistId || section.playAllVideoId ? "Play all" : "More")}
+            </button>
+          ) : null}
+          <div className="flex items-center gap-[6px]">
+            <button
+              type="button"
+              onClick={() => handleScroll(-1)}
+              aria-label={`Scroll ${section.title} left`}
+              className="flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
+            >
+              <ChevronLeft className="h-[16px] w-[16px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScroll(1)}
+              aria-label={`Scroll ${section.title} right`}
+              className="flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
+            >
+              <ChevronRight className="h-[16px] w-[16px]" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {isRowsLayout ? (
+        <div
+          ref={scrollerRef}
+          className="flex snap-x snap-mandatory gap-[18px] overflow-x-auto pb-[6px]"
+        >
+          {columns.map((column, columnIndex) => (
+            <div
+              key={`${section.title}-col-${columnIndex}`}
+              className="flex w-[332px] shrink-0 snap-start flex-col gap-[6px] sm:w-[356px]"
+            >
+              {column.map((item, rowIndex) => {
+                const pinKey = getPinKey(item);
+                const isPinned = pinKey ? pinnedIds.includes(pinKey) : false;
+                return (
+                  <div
+                    key={`${item.id}-${columnIndex}-${rowIndex}`}
+                    onClick={() => onSelectCard(item)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        onSelectCard(item);
+                      }
+                    }}
+                    className="group flex cursor-pointer items-center gap-[12px] rounded-[12px] p-[6px] text-left transition-colors hover:bg-surface-container-high/80"
+                  >
+                    <div className="relative h-[48px] w-[48px] shrink-0 overflow-hidden rounded-[8px] bg-surface-container-highest">
+                      <ArtworkImage
+                        src={item.artworkUrl}
+                        alt={item.title}
+                        videoId={item.videoId}
+                        fallbackIconClassName="h-[18px] w-[18px] text-on-surface-variant opacity-50"
+                      />
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onPlayCard(item);
+                        }}
+                        aria-label={`Play ${item.title}`}
+                        className="absolute inset-0 flex cursor-pointer items-center justify-center bg-surface-dim/55 opacity-0 transition-opacity group-hover:opacity-100"
+                      >
+                        <Play className="ml-[1px] h-[18px] w-[18px] fill-current text-primary" />
+                      </button>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14px] font-bold text-on-surface">
+                        {item.title}
+                      </div>
+                      <div className="truncate text-[12px] text-on-surface-variant">
+                        {item.subtitle}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-[6px]">
+                      {pinKey ? (
+                        <button
+                          type="button"
+                          onClick={(event) => handlePinClick(event, item)}
+                          aria-label={isPinned ? "Unpin playlist" : "Pin playlist locally"}
+                          title={isPinned ? "Unpin playlist" : "Pin playlist locally"}
+                          className={
+                            isPinned
+                              ? "flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full bg-primary-container text-on-primary-container"
+                              : "flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant opacity-0 transition-all group-hover:opacity-100 hover:bg-surface-container-highest hover:text-on-surface"
+                          }
+                        >
+                          <Pin className={isPinned ? "h-[13px] w-[13px] fill-current" : "h-[13px] w-[13px]"} />
+                        </button>
+                      ) : null}
+                      {item.durationText ? (
+                        <span className="text-[12px] font-medium tabular-nums text-on-surface-variant">
+                          {item.durationText}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          ref={scrollerRef}
+          className="flex snap-x snap-mandatory gap-[16px] overflow-x-auto pb-[6px]"
+        >
+          {section.items.map((item, itemIndex) => {
+            const pinKey = getPinKey(item);
+            const isPinned = pinKey ? pinnedIds.includes(pinKey) : false;
+            return (
+              <div
+                key={`${item.id}-${itemIndex}`}
+                onClick={() => onSelectCard(item)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    onSelectCard(item);
+                  }
+                }}
+                className="group flex w-[176px] shrink-0 snap-start cursor-pointer flex-col gap-[10px] rounded-[18px] p-[6px] text-left transition-colors hover:bg-surface-container-low sm:w-[192px]"
+              >
+                <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-surface-container-highest">
+                  <ArtworkImage
+                    src={item.artworkUrl}
+                    alt={item.title}
+                    videoId={item.videoId}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    fallbackIconClassName="h-[34px] w-[34px] text-on-surface-variant opacity-50"
+                  />
+                  {pinKey ? (
+                    <button
+                      type="button"
+                      onClick={(event) => handlePinClick(event, item)}
+                      aria-label={isPinned ? "Unpin playlist" : "Pin playlist locally"}
+                      title={isPinned ? "Unpin playlist" : "Pin playlist locally"}
+                      className={
+                        isPinned
+                          ? "absolute top-[8px] right-[8px] flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-md"
+                          : "absolute top-[8px] right-[8px] flex h-[28px] w-[28px] cursor-pointer items-center justify-center rounded-full bg-surface-dim/80 text-on-surface opacity-0 shadow-md transition-all group-hover:opacity-100 hover:bg-surface-container-highest"
+                      }
+                    >
+                      <Pin className={isPinned ? "h-[13px] w-[13px] fill-current" : "h-[13px] w-[13px]"} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onPlayCard(item);
+                    }}
+                    aria-label={`Play ${item.title}`}
+                    title={`Play ${item.title}`}
+                    className="absolute right-[10px] bottom-[10px] flex h-[40px] w-[40px] translate-y-[4px] cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary opacity-0 shadow-lg transition-all group-hover:translate-y-0 group-hover:opacity-100 hover:scale-105"
+                  >
+                    <Play className="ml-[2px] h-[17px] w-[17px] fill-current" />
+                  </button>
+                </div>
+                <div className="min-w-0 px-[2px]">
+                  <div className="line-clamp-2 text-[14px] leading-[1.3] font-bold text-on-surface">
+                    {item.title}
+                  </div>
+                  {item.subtitle ? (
+                    <div className="mt-[3px] line-clamp-2 text-[12px] leading-[1.35] text-on-surface-variant">
+                      {item.subtitle}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+};
+
+const HomeView: React.FC<HomeViewProps> = (props) => {
+  const {
+    sections,
+    chips,
+    activeChipParams,
+    isSignedIn,
+    isLoading,
+    isLoadingMore,
+    hasMore,
+    error,
+    pinnedIds,
+    onSelectChip,
+    onRefresh,
+    onLoadMore,
+    onSelectCard,
+    onPlayCard,
+    onOpenMore,
+    onTogglePin,
+    onOpenSignIn,
+  } = props;
+
+  const scrollRootRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollRootRef.current;
+    if (!sentinel || !root || !hasMore || isLoading || isLoadingMore) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      { root, rootMargin: "240px" }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, isLoading, isLoadingMore, onLoadMore]);
+
+  return (
+    <div
+      ref={scrollRootRef}
+      className="flex h-full flex-col gap-[24px] overflow-y-auto px-[28px] py-[22px]"
+    >
+      <div className="flex shrink-0 items-center justify-between gap-[12px]">
+        <div className="flex min-w-0 flex-1 items-center gap-[8px] overflow-x-auto pb-[2px]">
+          {chips.map((chip, chipIndex) => {
+            const isSelected =
+              chip.isSelected ||
+              (activeChipParams !== null && chip.params === activeChipParams);
+            return (
+              <button
+                key={`${chip.label}-${chipIndex}`}
+                type="button"
+                onClick={() => onSelectChip(chip)}
+                aria-pressed={isSelected}
+                className={
+                  isSelected
+                    ? "shrink-0 cursor-pointer rounded-full bg-primary px-[16px] py-[7px] text-[13px] font-bold text-on-primary transition-opacity hover:opacity-90"
+                    : "shrink-0 cursor-pointer rounded-full bg-surface-container-high px-[16px] py-[7px] text-[13px] font-semibold text-on-surface transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
+                }
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefresh}
+          aria-label="Refresh Home"
+          title="Refresh Home"
+          className="flex h-[34px] shrink-0 cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[14px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
+        >
+          <RefreshCw className={isLoading ? "h-[13px] w-[13px] animate-spin" : "h-[13px] w-[13px]"} />
+          <span>Refresh</span>
+        </button>
+      </div>
+
+      {!isSignedIn ? (
+        <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] bg-tertiary-container px-[18px] py-[14px] text-on-tertiary-container">
+          <div>
+            <p className="text-[13px] font-bold">Google account not signed in</p>
+            <p className="text-[12px] opacity-90">
+              Sign in with Google to unlock personalized Home mixes, recaps, and listening history.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSignIn}
+            className="shrink-0 cursor-pointer rounded-full bg-on-tertiary-container px-[14px] py-[8px] text-[12px] font-bold text-tertiary-container"
+          >
+            Sign In
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] bg-error/15 px-[18px] py-[12px] text-error">
+          <p className="text-[13px] font-semibold">{error}</p>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="shrink-0 cursor-pointer rounded-full bg-error px-[12px] py-[6px] text-[12px] font-bold text-on-error"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {sections.length === 0 ? (
+        isLoading ? (
+          <div className="flex flex-col gap-[32px]">
+            {Array.from({ length: 2 }).map((_, shelfIndex) => (
+              <div key={`home-skeleton-${shelfIndex}`} className="space-y-[14px]">
+                <div className="h-[26px] w-[190px] animate-pulse rounded-full bg-surface-container-high" />
+                <div className="flex gap-[16px] overflow-hidden">
+                  {Array.from({ length: 6 }).map((_, cardIndex) => (
+                    <div
+                      key={`home-card-skeleton-${shelfIndex}-${cardIndex}`}
+                      className="flex w-[176px] shrink-0 animate-pulse flex-col gap-[10px] sm:w-[192px]"
+                    >
+                      <div className="aspect-square w-full rounded-[12px] bg-surface-container-high" />
+                      <div className="h-[13px] w-4/5 rounded-full bg-surface-container-high" />
+                      <div className="h-[11px] w-3/5 rounded-full bg-surface-container-high" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex h-[260px] flex-col items-center justify-center gap-[8px] rounded-[24px] bg-surface-container-low p-[24px] text-center text-on-surface-variant">
+            <p className="text-[14px] font-semibold text-on-surface">
+              No shelves loaded yet
+            </p>
+            <p className="max-w-[380px] text-[12px]">
+              Click Refresh to load your YouTube Music Home feed.
+            </p>
+          </div>
+        )
+      ) : (
+        <div className="flex flex-col gap-[36px] pb-[16px]">
+          {sections.map((section, sectionIndex) => (
+            <HomeShelf
+              key={`${section.title}-${sectionIndex}`}
+              section={section}
+              pinnedIds={pinnedIds}
+              onSelectCard={onSelectCard}
+              onPlayCard={onPlayCard}
+              onOpenMore={onOpenMore}
+              onTogglePin={onTogglePin}
+            />
+          ))}
+
+          {hasMore ? (
+            <div ref={sentinelRef} className="flex items-center justify-center py-[12px]">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={isLoadingMore}
+                className="cursor-pointer rounded-full bg-surface-container-high px-[18px] py-[8px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest disabled:opacity-60"
+              >
+                {isLoadingMore ? "Loading more shelves..." : "Load more"}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default HomeView;

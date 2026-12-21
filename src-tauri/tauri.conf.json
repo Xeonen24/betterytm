@@ -22,7 +22,7 @@
         "resizable": true,
         "fullscreen": false,
         "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "widget",
@@ -37,8 +37,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "dataDirectory": "widget-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        "dataDirectory": "main-profile",
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "taskbar-bar",
@@ -53,8 +53,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "dataDirectory": "widget-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        "dataDirectory": "main-profile",
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
       }
     ],
     "security": {

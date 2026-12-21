@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Disc3, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import {
   fetchInitialAppSnapshot,
   notifyTaskbarHoverEnter,
@@ -11,6 +11,7 @@ import {
 } from "../services/ytmBridge";
 import { useDynamicTrackTheme } from "../theme/useDynamicTrackTheme";
 import type { PlayerState } from "../types/player";
+import ArtworkImage from "./ArtworkImage";
 
 const INITIAL_TASKBAR_STATE: PlayerState = {
   videoId: "",
@@ -96,15 +97,12 @@ const TaskbarMiniBar: React.FC = () => {
         className="flex h-full w-full cursor-pointer items-center gap-[8px] rounded-[12px] border border-outline-variant/45 bg-surface-container-low/92 px-[7px] shadow-md backdrop-blur-xl transition-colors hover:border-primary/55 hover:bg-surface-container/95"
       >
         <div className="relative flex h-[28px] w-[28px] shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-surface-container-high">
-          {playerState.artworkUrl ? (
-            <img
-              src={playerState.artworkUrl}
-              alt={playerState.title}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <Disc3 className="h-[15px] w-[15px] text-on-surface-variant" />
-          )}
+          <ArtworkImage
+            src={playerState.artworkUrl}
+            alt={playerState.title}
+            videoId={playerState.videoId}
+            fallbackIconClassName="h-[15px] w-[15px] text-on-surface-variant"
+          />
           {playerState.isPlaying ? (
             <motion.span
               animate={{ opacity: [0.55, 1, 0.55] }}
