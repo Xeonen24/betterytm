@@ -20,12 +20,38 @@ export async function sendYtmControl(action: YtmControlAction): Promise<void> {
 export const YTM_SIGN_IN_URL =
   "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 
+export const YTM_ACCOUNT_CHOOSER_URL =
+  "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fmusic.youtube.com%2F";
+
+export const YTM_SIGN_OUT_URL =
+  "https://accounts.google.com/Logout?continue=https%3A%2F%2Fmusic.youtube.com%2F";
+
 export async function openYtmSignIn(): Promise<boolean> {
   try {
     await invoke("ytm_navigate", { url: YTM_SIGN_IN_URL });
     return await toggleYtmWindow(true);
   } catch (error) {
     console.error("openYtmSignIn failed:", error);
+    return false;
+  }
+}
+
+export async function openYtmAccountChooser(): Promise<boolean> {
+  try {
+    await invoke("ytm_navigate", { url: YTM_ACCOUNT_CHOOSER_URL });
+    return await toggleYtmWindow(true);
+  } catch (error) {
+    console.error("openYtmAccountChooser failed:", error);
+    return false;
+  }
+}
+
+export async function openYtmSignOut(): Promise<boolean> {
+  try {
+    await invoke("ytm_navigate", { url: YTM_SIGN_OUT_URL });
+    return await toggleYtmWindow(true);
+  } catch (error) {
+    console.error("openYtmSignOut failed:", error);
     return false;
   }
 }
@@ -125,6 +151,36 @@ export async function rebindMediaKeys(): Promise<AudioIsolationStatus | null> {
     console.error("media_keys_rebind failed:", error);
     return null;
   }
+}
+
+export async function openInBrowser(url: string): Promise<boolean> {
+  try {
+    await invoke("open_in_browser", { url });
+    return true;
+  } catch (error) {
+    console.error("open_in_browser failed:", error);
+    return false;
+  }
+}
+
+export async function applyNativeSettings(
+  closeToTray: boolean,
+  trackToasts: boolean,
+  discordPresence: boolean
+): Promise<void> {
+  try {
+    await invoke("app_settings_apply", { closeToTray, trackToasts, discordPresence });
+  } catch (error) {
+    console.error("app_settings_apply failed:", error);
+  }
+}
+
+export async function subscribeTaskbarBarEnabled(
+  handler: (enabled: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("taskbar-bar-enabled", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function fetchInitialAppSnapshot(): Promise<AppSnapshot | null> {

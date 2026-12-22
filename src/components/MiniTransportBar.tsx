@@ -11,6 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { usePlaybackTime } from "../services/playbackClock";
 import type { PlayerState } from "../types/player";
 import { formatDuration } from "../utils/formatters";
 import ArtworkImage from "./ArtworkImage";
@@ -42,6 +43,7 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
     onSeek,
     onOpenPlayer,
   } = props;
+  const currentTime = usePlaybackTime();
 
   const [isVolumeExpanded, setIsVolumeExpanded] = useState<boolean>(false);
   const [isDraggingSeek, setIsDraggingSeek] = useState<boolean>(false);
@@ -52,14 +54,14 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
 
   useEffect(() => {
     if (pendingSeekTime === null) return;
-    if (Math.abs(playerState.currentTime - pendingSeekTime) <= 2.2) {
+    if (Math.abs(currentTime - pendingSeekTime) <= 2.2) {
       setPendingSeekTime(null);
       if (pendingSeekTimerRef.current !== null) {
         window.clearTimeout(pendingSeekTimerRef.current);
         pendingSeekTimerRef.current = null;
       }
     }
-  }, [pendingSeekTime, playerState.currentTime]);
+  }, [pendingSeekTime, currentTime]);
 
   useEffect(() => {
     return () => {
@@ -70,7 +72,7 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
   }, []);
 
   const displayedCurrentTime =
-    pendingSeekTime !== null ? pendingSeekTime : playerState.currentTime;
+    pendingSeekTime !== null ? pendingSeekTime : currentTime;
 
   const progressPercent =
     dragFraction !== null

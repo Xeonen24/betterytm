@@ -13,6 +13,18 @@ if (isWidgetWindow || isTaskbarWindow) {
   document.documentElement.classList.add("widget-window");
 }
 
+// Block the native WebView2 browser menu while keeping text-input menus and custom React menus
+document.addEventListener("contextmenu", (event) => {
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+  ) {
+    return;
+  }
+  event.preventDefault();
+});
+
 const renderRootView = (): React.ReactNode => {
   if (isTaskbarWindow) {
     return <TaskbarMiniBar />;

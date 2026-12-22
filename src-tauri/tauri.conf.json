@@ -21,8 +21,9 @@
         "decorations": false,
         "resizable": true,
         "fullscreen": false,
+        "dragDropEnabled": false,
         "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "widget",
@@ -38,7 +39,7 @@
         "skipTaskbar": true,
         "visible": false,
         "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "taskbar-bar",
@@ -54,11 +55,22 @@
         "skipTaskbar": true,
         "visible": false,
         "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "img-src": "'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com https://*.ytimg.com https://*.gstatic.com https://*.youtube.com",
+        "connect-src": "ipc: http://ipc.localhost https://lrclib.net",
+        "object-src": "'none'",
+        "frame-src": "'none'",
+        "base-uri": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {

@@ -4,3 +4,14 @@ dist-ssr
 *.local
 src-tauri/target
 src-tauri/lockscreen-widget/target
+*.pfx
+*.cer
+*.key
+*.pem
+*.msix
+.env*
+.cargo/
+installer-out/
+docs/*
+!docs/screenshots/
+yarn.lock

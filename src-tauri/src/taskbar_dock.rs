@@ -316,12 +316,14 @@ mod platform {
     thread::spawn(move || {
       thread::sleep(Duration::from_millis(500));
       loop {
-        let app_handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-          if let Some(bar_window) = app_handle.get_webview_window("taskbar-bar") {
-            sync_taskbar_bar_now(&bar_window);
-          }
-        });
+        if is_dock_enabled() {
+          let app_handle = app.clone();
+          let _ = app.run_on_main_thread(move || {
+            if let Some(bar_window) = app_handle.get_webview_window("taskbar-bar") {
+              sync_taskbar_bar_now(&bar_window);
+            }
+          });
+        }
         thread::sleep(Duration::from_millis(450));
       }
     });

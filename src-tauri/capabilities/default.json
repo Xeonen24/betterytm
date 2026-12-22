@@ -30,6 +30,8 @@
     "allow-taskbar-hover-pin",
     "allow-taskbar-bar-toggle",
     "allow-media-keys-set-enabled",
-    "allow-media-keys-rebind"
+    "allow-media-keys-rebind",
+    "allow-open-in-browser",
+    "allow-app-settings-apply"
   ]
 }

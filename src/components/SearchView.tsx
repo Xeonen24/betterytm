@@ -2,21 +2,38 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pin, Play, Search } from "lucide-react";
 import type { BrowseCardItem, SearchResultItem } from "../types/player";
 import ArtworkImage from "./ArtworkImage";
+import DurationOrMenuButton from "./DurationOrMenuButton";
+import type { PlaylistMenuTarget } from "./PlaylistContextMenu";
+import type { SongMenuTarget } from "./SongContextMenu";
 import ViewModeToggle, { readSavedViewMode, saveViewMode, type ViewMode } from "./ViewModeToggle";
 
 interface SearchViewProps {
   results: SearchResultItem[];
   suggestions: string[];
   lastQuery: string;
+  activeFilterParams: string | null;
+  focusSignal?: number;
   isSearching: boolean;
   error: string | null;
   pinnedIds: string[];
   onTogglePin: (item: BrowseCardItem) => void;
   onRequestSuggestions: (query: string) => void;
-  onSearch: (query: string) => void;
+  onSearch: (query: string, params?: string | null) => void;
   onPlayItem: (item: SearchResultItem) => void;
   onPlayNow: (item: BrowseCardItem) => void;
+  onOpenSongMenu: (target: SongMenuTarget, anchorX: number, anchorY: number) => void;
+  onOpenPlaylistMenu?: (target: PlaylistMenuTarget, anchorX: number, anchorY: number) => void;
 }
+
+const SEARCH_FILTERS: Array<{ label: string; params: string | null }> = [
+  { label: "All", params: null },
+  { label: "Songs", params: "EgWKAQIIAWoKEAkQBRAKEAMQBA" },
+  { label: "Videos", params: "EgWKAQIQAWoKEAkQChAFEAMQBA" },
+  { label: "Albums", params: "EgWKAQIYAWoKEAkQChAFEAMQBA" },
+  { label: "Artists", params: "EgWKAQIgAWoKEAkQChAFEAMQBA" },
+  { label: "Community playlists", params: "EgeKAQQoAEABagoQAxAEEAoQCRAF" },
+  { label: "Featured playlists", params: "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ=" },
+];
 
 const SUGGESTED_QUERIES: string[] = [
   "Lo-fi Beats",
@@ -44,6 +61,8 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
     results,
     suggestions,
     lastQuery,
+    activeFilterParams,
+    focusSignal,
     isSearching,
     error,
     pinnedIds,
@@ -52,13 +71,73 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
     onSearch,
     onPlayItem,
     onPlayNow,
+    onOpenSongMenu,
+    onOpenPlaylistMenu,
   } = props;
+
+  const handleSongContextMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    item: SearchResultItem
+  ) => {
+    if (item.videoId) {
+      event.preventDefault();
+      onOpenSongMenu(
+        {
+          videoId: item.videoId,
+          title: item.title,
+          artist: item.subtitle,
+        },
+        event.clientX,
+        event.clientY
+      );
+      return;
+    }
+    const rawId =
+      item.playlistId ?? (item.browseId?.startsWith("VL") ? item.browseId.slice(2) : null);
+    if (!rawId || !onOpenPlaylistMenu) return;
+    const playlistId = rawId.startsWith("VL") ? rawId.slice(2) : rawId;
+    const browseId = item.browseId ?? `VL${playlistId}`;
+    event.preventDefault();
+    onOpenPlaylistMenu(
+      {
+        playlistId,
+        browseId,
+        title: item.title,
+        subtitle: item.subtitle,
+        artworkUrl: item.artworkUrl,
+        isAutoPlaylist:
+          playlistId === "LM" ||
+          playlistId === "SE" ||
+          item.subtitle.toLowerCase().includes("auto playlist"),
+        isPinned: pinnedIds.includes(browseId),
+        sourceItem: {
+          id: item.id,
+          title: item.title,
+          subtitle: item.subtitle,
+          artworkUrl: item.artworkUrl,
+          videoId: null,
+          playlistId,
+          browseId,
+        },
+      },
+      event.clientX,
+      event.clientY
+    );
+  };
 
   const [queryInput, setQueryInput] = useState<string>(lastQuery);
   const [viewMode, setViewMode] = useState<ViewMode>(readSavedViewMode);
   const [isInputFocused, setIsInputFocused] = useState<boolean>(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState<number>(-1);
   const debounceTimerRef = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusSignal && focusSignal > 0) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [focusSignal]);
 
   useEffect(() => {
     setActiveSuggestionIndex(-1);
@@ -97,7 +176,7 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
     setQueryInput(suggestion);
     setIsInputFocused(false);
     setActiveSuggestionIndex(-1);
-    onSearch(suggestion);
+    onSearch(suggestion, activeFilterParams);
   };
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -127,14 +206,19 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
     if (!trimmed) return;
     setIsInputFocused(false);
     setActiveSuggestionIndex(-1);
-    onSearch(trimmed);
+    onSearch(trimmed, activeFilterParams);
   };
 
   const handleQuickQuery = (suggestion: string) => {
     setQueryInput(suggestion);
     setIsInputFocused(false);
     setActiveSuggestionIndex(-1);
-    onSearch(suggestion);
+    onSearch(suggestion, activeFilterParams);
+  };
+
+  const handleSelectFilter = (params: string | null) => {
+    const query = queryInput.trim() || lastQuery;
+    onSearch(query, params);
   };
 
   const showSuggestionsDropdown = isInputFocused && suggestions.length > 0;
@@ -161,6 +245,7 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
         <div className="relative flex flex-1 items-center">
           <Search className="pointer-events-none absolute left-[16px] h-[18px] w-[18px] text-on-surface-variant" />
           <input
+            ref={inputRef}
             type="text"
             value={queryInput}
             onChange={handleInputChange}
@@ -209,16 +294,35 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
       </form>
 
       <div className="flex shrink-0 flex-wrap items-center gap-[8px]">
-        {SUGGESTED_QUERIES.map((suggestion) => (
-          <button
-            key={suggestion}
-            type="button"
-            onClick={() => handleQuickQuery(suggestion)}
-            className="cursor-pointer rounded-full bg-surface-container-high px-[14px] py-[6px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
-          >
-            {suggestion}
-          </button>
-        ))}
+        {lastQuery || queryInput.trim()
+          ? SEARCH_FILTERS.map((filter) => {
+              const isSelected = activeFilterParams === filter.params;
+              return (
+                <button
+                  key={filter.label}
+                  type="button"
+                  onClick={() => handleSelectFilter(filter.params)}
+                  aria-pressed={isSelected}
+                  className={
+                    isSelected
+                      ? "cursor-pointer rounded-full bg-primary px-[14px] py-[6px] text-[12px] font-bold text-on-primary transition-opacity hover:opacity-90"
+                      : "cursor-pointer rounded-full bg-surface-container-high px-[14px] py-[6px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
+                  }
+                >
+                  {filter.label}
+                </button>
+              );
+            })
+          : SUGGESTED_QUERIES.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => handleQuickQuery(suggestion)}
+                className="cursor-pointer rounded-full bg-surface-container-high px-[14px] py-[6px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-secondary-container hover:text-on-secondary-container"
+              >
+                {suggestion}
+              </button>
+            ))}
       </div>
 
       {error ? (
@@ -260,6 +364,7 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
                 <div
                   key={`${item.id}-${itemIndex}`}
                   onClick={() => onPlayItem(item)}
+                  onContextMenu={(event) => handleSongContextMenu(event, item)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(event) => {
@@ -333,6 +438,7 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
                 <div
                   key={`${item.id}-${itemIndex}`}
                   onClick={() => onPlayItem(item)}
+                  onContextMenu={(event) => handleSongContextMenu(event, item)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(event) => {
@@ -399,7 +505,24 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
                       <span className="rounded-full bg-secondary-container px-[8px] py-[2px] text-[10px] font-bold uppercase text-on-secondary-container">
                         {item.kind}
                       </span>
-                      {item.durationText ? (
+                      {item.videoId ? (
+                        <DurationOrMenuButton
+                          durationText={item.durationText}
+                          title={item.title}
+                          onOpenMenu={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            onOpenSongMenu(
+                              {
+                                videoId: item.videoId as string,
+                                title: item.title,
+                                artist: item.subtitle,
+                              },
+                              rect.right - 220,
+                              rect.bottom + 6
+                            );
+                          }}
+                        />
+                      ) : item.durationText ? (
                         <span className="text-[11px] tabular-nums text-on-surface-variant">
                           {item.durationText}
                         </span>

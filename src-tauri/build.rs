@@ -58,6 +58,8 @@ fn main() {
         "taskbar_bar_toggle",
         "media_keys_set_enabled",
         "media_keys_rebind",
+        "open_in_browser",
+        "app_settings_apply",
       ]),
     ),
   )

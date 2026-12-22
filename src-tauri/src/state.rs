@@ -38,8 +38,12 @@ pub struct PlayerState {
   pub like_status: String,
   pub repeat_mode: String,
   pub shuffle_enabled: bool,
+  #[serde(default)]
+  pub autoplay_enabled: Option<bool>,
   pub is_signed_in: bool,
   pub engine_ready: bool,
+  #[serde(default)]
+  pub playback_rate: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +74,20 @@ pub struct YtmControlAction {
   #[serde(default)]
   pub continuation: Option<String>,
   pub request_tag: Option<String>,
+  #[serde(default)]
+  pub title: Option<String>,
+  #[serde(default)]
+  pub description: Option<String>,
+  #[serde(default)]
+  pub privacy_status: Option<String>,
+  #[serde(default)]
+  pub set_video_id: Option<String>,
+  #[serde(default)]
+  pub before_set_video_id: Option<String>,
+  #[serde(default)]
+  pub channel_id: Option<String>,
+  #[serde(default)]
+  pub rate: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,5 +110,8 @@ pub struct AppState {
   pub widget_mode: WidgetMode,
   pub widget_visible: bool,
   pub last_tray_tooltip: String,
+  pub close_to_tray: bool,
+  pub track_toasts: bool,
+  pub last_toast_key: String,
   pub audio_isolation: AudioIsolationStatus,
 }

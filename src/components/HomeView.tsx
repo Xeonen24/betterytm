@@ -1,7 +1,10 @@
 import React, { useEffect, useRef } from "react";
-import { ChevronLeft, ChevronRight, Pin, Play, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pin, Play } from "lucide-react";
 import type { BrowseCardItem, BrowseChip, BrowseSection } from "../types/player";
 import ArtworkImage from "./ArtworkImage";
+import DurationOrMenuButton from "./DurationOrMenuButton";
+import type { PlaylistMenuTarget } from "./PlaylistContextMenu";
+import type { SongMenuTarget } from "./SongContextMenu";
 
 interface HomeViewProps {
   sections: BrowseSection[];
@@ -14,10 +17,12 @@ interface HomeViewProps {
   error: string | null;
   pinnedIds: string[];
   onSelectChip: (chip: BrowseChip) => void;
-  onRefresh: () => void;
+  onRetry: () => void;
   onLoadMore: () => void;
   onSelectCard: (item: BrowseCardItem) => void;
   onPlayCard: (item: BrowseCardItem) => void;
+  onOpenSongMenu: (target: SongMenuTarget, anchorX: number, anchorY: number) => void;
+  onOpenPlaylistMenu?: (target: PlaylistMenuTarget, anchorX: number, anchorY: number) => void;
   onOpenMore: (section: BrowseSection) => void;
   onTogglePin: (item: BrowseCardItem) => void;
   onOpenSignIn: () => void;
@@ -28,6 +33,8 @@ interface HomeShelfProps {
   pinnedIds: string[];
   onSelectCard: (item: BrowseCardItem) => void;
   onPlayCard: (item: BrowseCardItem) => void;
+  onOpenSongMenu: (target: SongMenuTarget, anchorX: number, anchorY: number) => void;
+  onOpenPlaylistMenu?: (target: PlaylistMenuTarget, anchorX: number, anchorY: number) => void;
   onOpenMore: (section: BrowseSection) => void;
   onTogglePin: (item: BrowseCardItem) => void;
 }
@@ -54,8 +61,50 @@ function chunkItems(items: BrowseCardItem[], chunkSize: number): BrowseCardItem[
 }
 
 const HomeShelf: React.FC<HomeShelfProps> = (props) => {
-  const { section, pinnedIds, onSelectCard, onPlayCard, onOpenMore, onTogglePin } = props;
+  const { section, pinnedIds, onSelectCard, onPlayCard, onOpenSongMenu, onOpenPlaylistMenu, onOpenMore, onTogglePin } = props;
   const scrollerRef = useRef<HTMLDivElement>(null);
+
+  const handleContextMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    item: BrowseCardItem
+  ) => {
+    if (item.videoId) {
+      event.preventDefault();
+      onOpenSongMenu(
+        {
+          videoId: item.videoId,
+          title: item.title,
+          artist: item.subtitle,
+        },
+        event.clientX,
+        event.clientY
+      );
+      return;
+    }
+    const rawId =
+      item.playlistId ?? (item.browseId?.startsWith("VL") ? item.browseId.slice(2) : null);
+    if (!rawId || !onOpenPlaylistMenu) return;
+    const playlistId = rawId.startsWith("VL") ? rawId.slice(2) : rawId;
+    const browseId = item.browseId ?? `VL${playlistId}`;
+    event.preventDefault();
+    onOpenPlaylistMenu(
+      {
+        playlistId,
+        browseId,
+        title: item.title,
+        subtitle: item.subtitle,
+        artworkUrl: item.artworkUrl,
+        isAutoPlaylist:
+          playlistId === "LM" ||
+          playlistId === "SE" ||
+          item.subtitle.toLowerCase().includes("auto playlist"),
+        isPinned: pinnedIds.includes(browseId),
+        sourceItem: item,
+      },
+      event.clientX,
+      event.clientY
+    );
+  };
 
   const handleScroll = (direction: -1 | 1) => {
     const container = scrollerRef.current;
@@ -158,6 +207,7 @@ const HomeShelf: React.FC<HomeShelfProps> = (props) => {
                   <div
                     key={`${item.id}-${columnIndex}-${rowIndex}`}
                     onClick={() => onSelectCard(item)}
+                    onContextMenu={(event) => handleContextMenu(event, item)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(event) => {
@@ -212,7 +262,24 @@ const HomeShelf: React.FC<HomeShelfProps> = (props) => {
                           <Pin className={isPinned ? "h-[13px] w-[13px] fill-current" : "h-[13px] w-[13px]"} />
                         </button>
                       ) : null}
-                      {item.durationText ? (
+                      {item.videoId ? (
+                        <DurationOrMenuButton
+                          durationText={item.durationText}
+                          title={item.title}
+                          onOpenMenu={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            onOpenSongMenu(
+                              {
+                                videoId: item.videoId as string,
+                                title: item.title,
+                                artist: item.subtitle,
+                              },
+                              rect.right - 220,
+                              rect.bottom + 6
+                            );
+                          }}
+                        />
+                      ) : item.durationText ? (
                         <span className="text-[12px] font-medium tabular-nums text-on-surface-variant">
                           {item.durationText}
                         </span>
@@ -236,6 +303,7 @@ const HomeShelf: React.FC<HomeShelfProps> = (props) => {
               <div
                 key={`${item.id}-${itemIndex}`}
                 onClick={() => onSelectCard(item)}
+                onContextMenu={(event) => handleContextMenu(event, item)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(event) => {
@@ -312,10 +380,12 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
     error,
     pinnedIds,
     onSelectChip,
-    onRefresh,
+    onRetry,
     onLoadMore,
     onSelectCard,
     onPlayCard,
+    onOpenSongMenu,
+    onOpenPlaylistMenu,
     onOpenMore,
     onTogglePin,
     onOpenSignIn,
@@ -349,8 +419,8 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
       ref={scrollRootRef}
       className="flex h-full flex-col gap-[24px] overflow-y-auto px-[28px] py-[22px]"
     >
-      <div className="flex shrink-0 items-center justify-between gap-[12px]">
-        <div className="flex min-w-0 flex-1 items-center gap-[8px] overflow-x-auto pb-[2px]">
+      {chips.length > 0 ? (
+        <div className="flex shrink-0 items-center gap-[8px] overflow-x-auto pb-[2px]">
           {chips.map((chip, chipIndex) => {
             const isSelected =
               chip.isSelected ||
@@ -372,18 +442,7 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={onRefresh}
-          aria-label="Refresh Home"
-          title="Refresh Home"
-          className="flex h-[34px] shrink-0 cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[14px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
-        >
-          <RefreshCw className={isLoading ? "h-[13px] w-[13px] animate-spin" : "h-[13px] w-[13px]"} />
-          <span>Refresh</span>
-        </button>
-      </div>
+      ) : null}
 
       {!isSignedIn ? (
         <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] bg-tertiary-container px-[18px] py-[14px] text-on-tertiary-container">
@@ -408,7 +467,7 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
           <p className="text-[13px] font-semibold">{error}</p>
           <button
             type="button"
-            onClick={onRefresh}
+            onClick={onRetry}
             className="shrink-0 cursor-pointer rounded-full bg-error px-[12px] py-[6px] text-[12px] font-bold text-on-error"
           >
             Retry
@@ -443,7 +502,7 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
               No shelves loaded yet
             </p>
             <p className="max-w-[380px] text-[12px]">
-              Click Refresh to load your YouTube Music Home feed.
+              Your YouTube Music Home feed loads automatically once ready.
             </p>
           </div>
         )
@@ -456,6 +515,8 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
               pinnedIds={pinnedIds}
               onSelectCard={onSelectCard}
               onPlayCard={onPlayCard}
+              onOpenSongMenu={onOpenSongMenu}
+              onOpenPlaylistMenu={onOpenPlaylistMenu}
               onOpenMore={onOpenMore}
               onTogglePin={onTogglePin}
             />

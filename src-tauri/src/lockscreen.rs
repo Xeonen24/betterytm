@@ -164,18 +164,23 @@ where
 mod platform {
   use super::LockScreenCommand;
   use std::thread;
-  use std::time::Duration;
+  use std::time::{Duration, Instant};
   use tauri::AppHandle;
   use windows::core::PCWSTR;
-  use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-  use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
+  use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+  };
+  use windows::Win32::Storage::FileSystem::{
+    ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND,
+  };
   use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
   };
   use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 
   const PIPE_NAME: &str = r"\\.\pipe\BetterYTM.LockScreenControl";
+  const CLIENT_DATA_TIMEOUT: Duration = Duration::from_millis(500);
   const STATE_EVENT_NAME: &str = r"Local\BetterYTM.LockScreenStateUpdated";
 
   fn wide_string(text: &str) -> Vec<u16> {
@@ -192,56 +197,79 @@ mod platform {
     }
   }
 
+  fn create_command_pipe() -> Option<HANDLE> {
+    let wide_pipe = wide_string(PIPE_NAME);
+    let pipe = unsafe {
+      CreateNamedPipeW(
+        PCWSTR(wide_pipe.as_ptr()),
+        PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1,
+        0,
+        4096,
+        0,
+        None,
+      )
+    };
+    (pipe != INVALID_HANDLE_VALUE).then_some(pipe)
+  }
+
+  fn wait_for_pipe_data(pipe: HANDLE) -> bool {
+    let deadline = Instant::now() + CLIENT_DATA_TIMEOUT;
+    while Instant::now() < deadline {
+      let mut available: u32 = 0;
+      if unsafe { PeekNamedPipe(pipe, None, 0, None, Some(&mut available), None) }.is_err() {
+        return false;
+      }
+      if available > 0 {
+        return true;
+      }
+      thread::sleep(Duration::from_millis(10));
+    }
+    false
+  }
+
+  fn read_pipe_message(pipe: HANDLE) -> Option<String> {
+    if !wait_for_pipe_data(pipe) {
+      return None;
+    }
+    let mut buffer = [0u8; 1024];
+    let mut bytes_read: u32 = 0;
+    unsafe { ReadFile(pipe, Some(&mut buffer), Some(&mut bytes_read), None) }.ok()?;
+    String::from_utf8(buffer[..bytes_read as usize].to_vec()).ok()
+  }
+
   pub fn start_pipe_server<F>(app: AppHandle, on_command: F)
   where
     F: Fn(&AppHandle, &str) + Send + Sync + 'static,
   {
     thread::spawn(move || {
-      let wide_pipe = wide_string(PIPE_NAME);
       loop {
-        let pipe = unsafe {
-          CreateNamedPipeW(
-            PCWSTR(wide_pipe.as_ptr()),
-            PIPE_ACCESS_INBOUND,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            PIPE_UNLIMITED_INSTANCES,
-            0,
-            4096,
-            0,
-            None,
-          )
-        };
-
-        if pipe == INVALID_HANDLE_VALUE {
+        let Some(pipe) = create_command_pipe() else {
           thread::sleep(Duration::from_secs(1));
           continue;
-        }
+        };
 
-        let connected = unsafe { ConnectNamedPipe(pipe, None) };
-        let is_connected = connected.is_ok()
-          || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-
-        if is_connected {
-          let mut buffer = [0u8; 1024];
-          let mut bytes_read: u32 = 0;
-          let read_ok = unsafe { ReadFile(pipe, Some(&mut buffer), Some(&mut bytes_read), None) }.is_ok();
-          if read_ok && bytes_read > 0 {
-            if let Ok(raw) = std::str::from_utf8(&buffer[..bytes_read as usize]) {
-              for line in raw.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                  continue;
-                }
-                if let Ok(command) = serde_json::from_str::<LockScreenCommand>(trimmed) {
-                  on_command(&app, command.action.as_str());
-                }
-              }
+        loop {
+          let connected = unsafe { ConnectNamedPipe(pipe, None) };
+          if connected.is_err() {
+            let error = unsafe { GetLastError() };
+            if error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA {
+              break;
             }
           }
+          let message = read_pipe_message(pipe);
           let _ = unsafe { DisconnectNamedPipe(pipe) };
+
+          for line in message.unwrap_or_default().lines() {
+            if let Ok(command) = serde_json::from_str::<LockScreenCommand>(line.trim()) {
+              on_command(&app, command.action.as_str());
+            }
+          }
         }
 
         let _ = unsafe { CloseHandle(pipe) };
+        thread::sleep(Duration::from_secs(1));
       }
     });
   }

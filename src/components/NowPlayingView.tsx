@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Disc3,
+  GripVertical,
   ListMusic,
+  Menu,
   Mic2,
   Play,
   Repeat,
@@ -13,10 +15,12 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { usePlaybackSelector, usePlaybackTime } from "../services/playbackClock";
 import type {
   BrowseCardItem,
   BrowseSection,
@@ -25,7 +29,12 @@ import type {
   QueueItem,
 } from "../types/player";
 import ArtworkImage from "./ArtworkImage";
+import DragSilhouette, { DropGuideBar, type DragGhostInfo } from "./DragSilhouette";
+import DurationOrMenuButton from "./DurationOrMenuButton";
 import ExpressivePlayButton from "./ExpressivePlayButton";
+import PlaybackSpeedPopover from "./PlaybackSpeedPopover";
+import SleepTimerButton, { type SleepTimerOption } from "./SleepTimerPopover";
+import type { SongMenuTarget } from "./SongContextMenu";
 import WavyProgressBar from "./WavyProgressBar";
 
 interface NowPlayingViewProps {
@@ -47,16 +56,58 @@ interface NowPlayingViewProps {
   onLike: () => void;
   onDislike: () => void;
   onSelectQueueItem: (item: QueueItem) => void;
+  onReorderQueue?: (fromIndex: number, toIndex: number) => void;
+  onDismissQueue?: () => void;
+  onToggleAutoplay?: () => void;
+  sleepTimerLabel?: string | null;
+  onSelectSleepTimer?: (option: SleepTimerOption) => void;
+  onSelectPlaybackRate: (rate: number) => void;
   onSelectRelatedItem: (item: BrowseCardItem) => void;
   onRequestLyrics: (browseId: string) => void;
   onRequestRelated: (browseId: string) => void;
   onOpenSignIn: () => void;
   onOpenArtist?: (artist: string, browseId: string | null) => void;
   onOpenAlbum?: (album: string, browseId: string | null) => void;
+  onOpenSongMenu?: (target: SongMenuTarget, anchorX: number, anchorY: number) => void;
   onClosePlayer?: () => void;
 }
 
 type SidePanelTab = "queue" | "lyrics" | "related";
+
+interface PlaybackProgressProps {
+  duration: number;
+  isPlaying: boolean;
+  trackKey: string;
+  onSeek: (seconds: number) => void;
+}
+
+function findActiveLyricIndex(lyricsData: LyricsData | null, currentTime: number): number {
+  if (!lyricsData || !lyricsData.isSynced) return -1;
+  // Slight lookahead compensates for IPC/render latency so lines highlight on beat
+  const currentMs = (currentTime + 0.35) * 1000;
+  let activeIndex = -1;
+  lyricsData.lines.forEach((line, index) => {
+    if (line.startMs !== null && line.startMs <= currentMs) {
+      activeIndex = index;
+    }
+  });
+  return activeIndex;
+}
+
+const PlaybackProgress: React.FC<PlaybackProgressProps> = (props) => {
+  const { duration, isPlaying, trackKey, onSeek } = props;
+  const currentTime = usePlaybackTime();
+
+  return (
+    <WavyProgressBar
+      currentTime={currentTime}
+      duration={duration}
+      isPlaying={isPlaying}
+      trackKey={trackKey}
+      onSeek={onSeek}
+    />
+  );
+};
 
 const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
   const {
@@ -78,16 +129,108 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     onLike,
     onDislike,
     onSelectQueueItem,
+    onReorderQueue,
+    onDismissQueue,
+    onToggleAutoplay,
+    sleepTimerLabel,
+    onSelectSleepTimer,
+    onSelectPlaybackRate,
     onSelectRelatedItem,
     onRequestLyrics,
     onRequestRelated,
     onOpenSignIn,
     onOpenArtist,
     onOpenAlbum,
+    onOpenSongMenu,
     onClosePlayer,
   } = props;
 
   const [sideTab, setSideTab] = useState<SidePanelTab>("queue");
+  const [dragQueueIndex, setDragQueueIndex] = useState<number | null>(null);
+  const [dragOverQueueTarget, setDragOverQueueTarget] = useState<{
+    index: number;
+    edge: "top" | "bottom";
+  } | null>(null);
+  const [dragGhost, setDragGhost] = useState<DragGhostInfo | null>(null);
+  const queueDragStateRef = useRef<{
+    startIndex: number;
+    startY: number;
+    item: QueueItem;
+    active: boolean;
+    overIndex: number | null;
+    edge: "top" | "bottom";
+  } | null>(null);
+  const suppressQueueClickRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const dragState = queueDragStateRef.current;
+      if (!dragState) return;
+      if (!dragState.active) {
+        if (Math.abs(event.clientY - dragState.startY) < 6) {
+          return;
+        }
+        dragState.active = true;
+        setDragQueueIndex(dragState.startIndex);
+        document.body.style.cursor = "grabbing";
+      }
+      setDragGhost({
+        title: dragState.item.title,
+        subtitle: dragState.item.artist,
+        artworkUrl: dragState.item.artworkUrl,
+        videoId: dragState.item.videoId,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      const row = hit?.closest("[data-queue-index]") as HTMLElement | null;
+      if (!row) return;
+      const parsedIndex = Number(row.dataset.queueIndex);
+      if (Number.isInteger(parsedIndex) && parsedIndex >= 0) {
+        const rect = row.getBoundingClientRect();
+        const edge: "top" | "bottom" =
+          event.clientY < rect.top + rect.height / 2 ? "top" : "bottom";
+        dragState.overIndex = parsedIndex;
+        dragState.edge = edge;
+        setDragOverQueueTarget({ index: parsedIndex, edge });
+      }
+    };
+
+    const handlePointerUp = () => {
+      const dragState = queueDragStateRef.current;
+      if (!dragState) return;
+      queueDragStateRef.current = null;
+      document.body.style.cursor = "";
+      if (dragState.active) {
+        suppressQueueClickRef.current = true;
+        if (onReorderQueue && dragState.overIndex !== null) {
+          let targetIndex = dragState.overIndex + (dragState.edge === "bottom" ? 1 : 0);
+          if (dragState.startIndex < targetIndex) {
+            targetIndex -= 1;
+          }
+          if (targetIndex !== dragState.startIndex) {
+            onReorderQueue(dragState.startIndex, targetIndex);
+          }
+        }
+        window.setTimeout(() => {
+          suppressQueueClickRef.current = false;
+        }, 0);
+      }
+      setDragQueueIndex(null);
+      setDragOverQueueTarget(null);
+      setDragGhost(null);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      document.body.style.cursor = "";
+    };
+  }, [onReorderQueue]);
   const lastRequestedLyricsIdRef = useRef<string | null>(null);
   const lastRequestedRelatedIdRef = useRef<string | null>(null);
   const activeLyricLineRef = useRef<HTMLButtonElement>(null);
@@ -122,18 +265,9 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     if (!relatedBrowseId) lastRequestedRelatedIdRef.current = null;
   }, [lyricsBrowseId, relatedBrowseId]);
 
-  const activeSyncedIndex = useMemo(() => {
-    if (!lyricsData || !lyricsData.isSynced) return -1;
-    // Slight lookahead compensates for IPC/render latency so lines highlight on beat
-    const currentMs = (playerState.currentTime + 0.35) * 1000;
-    let activeIndex = -1;
-    lyricsData.lines.forEach((line, index) => {
-      if (line.startMs !== null && line.startMs <= currentMs) {
-        activeIndex = index;
-      }
-    });
-    return activeIndex;
-  }, [lyricsData, playerState.currentTime]);
+  const activeSyncedIndex = usePlaybackSelector<number>((currentTime) =>
+    findActiveLyricIndex(lyricsData, currentTime)
+  );
 
   useEffect(() => {
     if (sideTab !== "lyrics") {
@@ -158,10 +292,14 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     if (sideTab !== "queue" || queueItems.length === 0) {
       return;
     }
-    activeQueueItemRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+    // Defer slightly so queue auto-scroll never competes with the player slide-up animation
+    const timerId = window.setTimeout(() => {
+      activeQueueItemRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 240);
+    return () => window.clearTimeout(timerId);
   }, [playerState.videoId, queueItems.length, sideTab]);
 
   const handleSelectSideTab = (nextTab: SidePanelTab) => {
@@ -179,7 +317,7 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
   return (
     <div className="grid h-full grid-cols-1 gap-[24px] overflow-hidden p-[24px] lg:grid-cols-12">
       <section className="relative flex flex-col justify-between rounded-[28px] bg-surface-container-low p-[24px] lg:col-span-7">
-        <div className="flex flex-1 flex-col items-center justify-center gap-[22px]">
+        <div className="flex flex-1 flex-col items-center justify-center gap-[18px]">
           <motion.div
             animate={{ scale: playerState.isPlaying ? 1 : 0.95 }}
             transition={{ type: "spring", stiffness: 420, damping: 26 }}
@@ -276,15 +414,51 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
               >
                 <ThumbsUp className="h-[16px] w-[16px]" />
               </button>
+              {onSelectSleepTimer ? (
+                <SleepTimerButton
+                  activeLabel={sleepTimerLabel ?? null}
+                  onSelect={onSelectSleepTimer}
+                />
+              ) : null}
+              <PlaybackSpeedPopover
+                rate={playerState.playbackRate ?? 1}
+                onSelect={onSelectPlaybackRate}
+              />
+              {playerState.videoId && onOpenSongMenu ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    onOpenSongMenu(
+                      {
+                        videoId: playerState.videoId,
+                        title: playerState.title,
+                        artist: playerState.artist,
+                        album: playerState.album,
+                        artistBrowseId: playerState.artistBrowseId ?? null,
+                        albumBrowseId: playerState.albumBrowseId ?? null,
+                        isLiked: playerState.likeStatus === "LIKE",
+                      },
+                      rect.right - 220,
+                      rect.bottom + 6
+                    );
+                  }}
+                  aria-label="More actions"
+                  title="More actions"
+                  className="flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
+                >
+                  <Menu className="h-[16px] w-[16px]" />
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
 
         <div className="mx-auto mt-[16px] flex w-full max-w-[460px] flex-col gap-[16px]">
-          <WavyProgressBar
-            currentTime={playerState.currentTime}
+          <PlaybackProgress
             duration={playerState.duration}
             isPlaying={playerState.isPlaying}
+            trackKey={playerState.videoId}
             onSeek={onSeek}
           />
 
@@ -454,6 +628,35 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
               </div>
             ) : (
               <div className="flex flex-col gap-[6px]">
+                <div className="mb-[6px] flex items-center justify-between gap-[8px] px-[6px]">
+                  {onToggleAutoplay ? (
+                    <button
+                      type="button"
+                      onClick={onToggleAutoplay}
+                      aria-pressed={playerState.autoplayEnabled !== false}
+                      className={
+                        playerState.autoplayEnabled !== false
+                          ? "flex cursor-pointer items-center gap-[6px] rounded-full bg-secondary-container px-[12px] py-[5px] text-[11px] font-bold text-on-secondary-container transition-colors"
+                          : "flex cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[12px] py-[5px] text-[11px] font-semibold text-on-surface-variant transition-colors hover:text-on-surface"
+                      }
+                    >
+                      <span>Auto-play: {playerState.autoplayEnabled === false ? "Off" : "On"}</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {onDismissQueue ? (
+                    <button
+                      type="button"
+                      onClick={onDismissQueue}
+                      title="Dismiss queue"
+                      className="flex cursor-pointer items-center gap-[5px] rounded-full bg-surface-container-high px-[11px] py-[5px] text-[11px] font-semibold text-on-surface-variant transition-colors hover:bg-error/15 hover:text-error"
+                    >
+                      <Trash2 className="h-[12px] w-[12px]" />
+                      <span>Clear</span>
+                    </button>
+                  ) : null}
+                </div>
                 {queueItems.map((item, queueIndex) => {
                   const isCurrent = playerState.videoId
                     ? item.videoId === playerState.videoId
@@ -462,6 +665,11 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                     Boolean(item.isAutomix) &&
                     queueIndex > 0 &&
                     !queueItems[queueIndex - 1].isAutomix;
+                  const showDropGuide =
+                    dragOverQueueTarget !== null &&
+                    dragOverQueueTarget.index === queueIndex &&
+                    dragQueueIndex !== null &&
+                    dragQueueIndex !== queueIndex;
                   return (
                     <React.Fragment key={`${item.videoId}-${item.index}`}>
                       {showAutomixDivider ? (
@@ -476,13 +684,61 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                       <button
                         ref={isCurrent ? activeQueueItemRef : undefined}
                         type="button"
-                        onClick={() => onSelectQueueItem(item)}
-                        className={
+                        data-queue-index={queueIndex}
+                        onPointerDown={(event) => {
+                          if (!onReorderQueue || event.button !== 0) return;
+                          queueDragStateRef.current = {
+                            startIndex: queueIndex,
+                            startY: event.clientY,
+                            item,
+                            active: false,
+                            overIndex: queueIndex,
+                            edge: "top",
+                          };
+                        }}
+                        onClick={() => {
+                          if (suppressQueueClickRef.current) return;
+                          onSelectQueueItem(item);
+                        }}
+                        onContextMenu={(event) => {
+                          if (!onOpenSongMenu) return;
+                          event.preventDefault();
+                          onOpenSongMenu(
+                            {
+                              videoId: item.videoId,
+                              title: item.title,
+                              artist: item.artist,
+                              isInQueue: true,
+                              isLiked:
+                                item.videoId === playerState.videoId
+                                  ? playerState.likeStatus === "LIKE"
+                                  : undefined,
+                            },
+                            event.clientX,
+                            event.clientY
+                          );
+                        }}
+                        className={`${
+                          // Containment would clip the drop guide drawn outside the row
+                          showDropGuide
+                            ? ""
+                            : "[content-visibility:auto] [contain-intrinsic-size:auto_44px]"
+                        } ${
                           isCurrent
-                            ? "flex w-full cursor-pointer items-center gap-[12px] rounded-[16px] bg-primary-container/70 p-[10px] text-left transition-colors"
-                            : "flex w-full cursor-pointer items-center gap-[12px] rounded-[16px] p-[10px] text-left transition-colors hover:bg-surface-container-high"
-                        }
+                            ? dragQueueIndex === queueIndex
+                              ? "group relative flex w-full scale-[0.99] cursor-grabbing select-none items-center gap-[10px] rounded-[16px] bg-primary-container/70 p-[10px] text-left opacity-35 transition-all"
+                              : "group relative flex w-full cursor-pointer select-none items-center gap-[10px] rounded-[16px] bg-primary-container/70 p-[10px] text-left transition-colors"
+                            : dragQueueIndex === queueIndex
+                              ? "group relative flex w-full scale-[0.99] cursor-grabbing select-none items-center gap-[10px] rounded-[16px] bg-surface-container-high p-[10px] text-left opacity-35 transition-all"
+                              : "group relative flex w-full cursor-pointer select-none items-center gap-[10px] rounded-[16px] p-[10px] text-left transition-colors hover:bg-surface-container-high"
+                        }`}
                       >
+                        {showDropGuide && dragOverQueueTarget ? (
+                          <DropGuideBar position={dragOverQueueTarget.edge} />
+                        ) : null}
+                        {onReorderQueue ? (
+                          <GripVertical className="h-[14px] w-[14px] shrink-0 cursor-grab text-on-surface-variant/60 opacity-0 transition-opacity group-hover:opacity-100" />
+                        ) : null}
                         <div className="h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[12px] bg-surface-container-highest">
                           <ArtworkImage
                             src={item.artworkUrl}
@@ -499,7 +755,29 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                             {item.artist}
                           </div>
                         </div>
-                        {item.durationText ? (
+                        {onOpenSongMenu ? (
+                          <DurationOrMenuButton
+                            durationText={item.durationText}
+                            title={item.title}
+                            onOpenMenu={(event) => {
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              onOpenSongMenu(
+                                {
+                                  videoId: item.videoId,
+                                  title: item.title,
+                                  artist: item.artist,
+                                  isInQueue: true,
+                                  isLiked:
+                                    item.videoId === playerState.videoId
+                                      ? playerState.likeStatus === "LIKE"
+                                      : undefined,
+                                },
+                                rect.right - 220,
+                                rect.bottom + 6
+                              );
+                            }}
+                          />
+                        ) : item.durationText ? (
                           <span className="shrink-0 text-[11px] font-medium tabular-nums text-on-surface-variant">
                             {item.durationText}
                           </span>
@@ -597,6 +875,19 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                         key={`${item.id}-${itemIndex}`}
                         type="button"
                         onClick={() => onSelectRelatedItem(item)}
+                        onContextMenu={(event) => {
+                          if (!item.videoId || !onOpenSongMenu) return;
+                          event.preventDefault();
+                          onOpenSongMenu(
+                            {
+                              videoId: item.videoId,
+                              title: item.title,
+                              artist: item.subtitle,
+                            },
+                            event.clientX,
+                            event.clientY
+                          );
+                        }}
                         className="group flex w-full cursor-pointer items-center gap-[12px] rounded-[14px] p-[8px] text-left transition-colors hover:bg-surface-container-high"
                       >
                         <div className="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[10px] bg-surface-container-highest">
@@ -618,6 +909,24 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                             {item.subtitle}
                           </div>
                         </div>
+                        {item.videoId && onOpenSongMenu ? (
+                          <DurationOrMenuButton
+                            durationText={item.durationText}
+                            title={item.title}
+                            onOpenMenu={(event) => {
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              onOpenSongMenu(
+                                {
+                                  videoId: item.videoId as string,
+                                  title: item.title,
+                                  artist: item.subtitle,
+                                },
+                                rect.right - 220,
+                                rect.bottom + 6
+                              );
+                            }}
+                          />
+                        ) : null}
                       </button>
                     ))}
                   </div>
@@ -627,6 +936,7 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
           )}
         </div>
       </section>
+      <DragSilhouette ghost={dragGhost} />
     </div>
   );
 };

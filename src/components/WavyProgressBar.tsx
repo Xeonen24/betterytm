@@ -6,6 +6,7 @@ interface WavyProgressBarProps {
   duration: number;
   isPlaying: boolean;
   onSeek: (seconds: number) => void;
+  trackKey?: string;
 }
 
 const SVG_HEIGHT = 24;
@@ -40,13 +41,15 @@ function buildSineWavePath(
 }
 
 const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
-  const { currentTime, duration, isPlaying, onSeek } = props;
+  const { currentTime, duration, isPlaying, onSeek, trackKey } = props;
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackWidth, setTrackWidth] = useState<number>(320);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
   const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
-  const [phaseRadians, setPhaseRadians] = useState<number>(0);
+  const wavePathRef = useRef<SVGPathElement>(null);
+  const phaseRadiansRef = useRef<number>(0);
+  const activeWidthRef = useRef<number>(0);
   const pendingSeekTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -75,7 +78,11 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
       const deltaSeconds = (timestamp - previousTimestamp) / 1000;
       if (deltaSeconds >= 0.033) {
         previousTimestamp = timestamp;
-        setPhaseRadians((previous) => (previous - deltaSeconds * 3.4) % (Math.PI * 200));
+        phaseRadiansRef.current = (phaseRadiansRef.current - deltaSeconds * 3.4) % (Math.PI * 200);
+        wavePathRef.current?.setAttribute(
+          "d",
+          buildSineWavePath(activeWidthRef.current, WAVE_AMPLITUDE_PLAYING, phaseRadiansRef.current)
+        );
       }
       animationFrameId = requestAnimationFrame(tick);
     };
@@ -94,6 +101,14 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
       }
     }
   }, [currentTime, pendingSeekTime]);
+
+  useEffect(() => {
+    setPendingSeekTime(null);
+    if (pendingSeekTimerRef.current !== null) {
+      window.clearTimeout(pendingSeekTimerRef.current);
+      pendingSeekTimerRef.current = null;
+    }
+  }, [trackKey]);
 
   useEffect(() => {
     return () => {
@@ -117,10 +132,8 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
   const activeWidthPx = Math.max(0, Math.min(trackWidth, effectiveFraction * trackWidth));
   const waveAmplitude = isPlaying || isDragging ? WAVE_AMPLITUDE_PLAYING : WAVE_AMPLITUDE_PAUSED;
 
-  const wavePath = useMemo(
-    () => buildSineWavePath(activeWidthPx, waveAmplitude, phaseRadians),
-    [activeWidthPx, phaseRadians, waveAmplitude]
-  );
+  activeWidthRef.current = activeWidthPx;
+  const wavePath = buildSineWavePath(activeWidthPx, waveAmplitude, phaseRadiansRef.current);
 
   const computeFractionFromClientX = (clientX: number): number => {
     const element = trackRef.current;
@@ -189,6 +202,7 @@ const WavyProgressBar: React.FC<WavyProgressBarProps> = (props) => {
         >
           {wavePath ? (
             <path
+              ref={wavePathRef}
               d={wavePath}
               fill="none"
               className="stroke-primary"

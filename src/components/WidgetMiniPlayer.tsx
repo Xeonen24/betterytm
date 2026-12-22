@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   ListMusic,
@@ -26,10 +26,11 @@ import {
   subscribeInnertube,
   subscribePlayerState,
   subscribeWidgetMode,
+  subscribeWidgetVisibility,
 } from "../services/ytmBridge";
 import { useDynamicTrackTheme } from "../theme/useDynamicTrackTheme";
 import type { PlayerState, QueueItem, WidgetMode } from "../types/player";
-import { parseNextPayload } from "../utils/innertubeParsers";
+import { mergeQueueItems, parseNextPayload } from "../utils/innertubeParsers";
 import ArtworkImage from "./ArtworkImage";
 import ExpressivePlayButton from "./ExpressivePlayButton";
 import WavyProgressBar from "./WavyProgressBar";
@@ -82,7 +83,9 @@ const PlayingBars: React.FC<PlayingBarsProps> = (props) => {
 const WidgetMiniPlayer: React.FC = () => {
   const [playerState, setPlayerState] = useState<PlayerState>(INITIAL_WIDGET_PLAYER_STATE);
   const [widgetMode, setWidgetMode] = useState<WidgetMode>("tray");
+  const [isWidgetVisible, setIsWidgetVisible] = useState<boolean>(false);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
+  const playerVideoIdRef = useRef<string>("");
 
   useDynamicTrackTheme(
     playerState.artworkUrl,
@@ -99,32 +102,44 @@ const WidgetMiniPlayer: React.FC = () => {
       const snapshot = await fetchInitialAppSnapshot();
       if (active && snapshot) {
         setPlayerState(snapshot.playerState);
+        playerVideoIdRef.current = snapshot.playerState.videoId;
         setWidgetMode(snapshot.widgetMode);
+        setIsWidgetVisible(snapshot.widgetVisible);
         if (snapshot.innertubeCache?.next) {
           const parsedNext = parseNextPayload(snapshot.innertubeCache.next.payload);
           if (parsedNext.queueItems.length > 0) {
-            setQueueItems(parsedNext.queueItems);
+            setQueueItems((previous) =>
+              mergeQueueItems(previous, parsedNext, snapshot.playerState.videoId)
+            );
           }
         }
       }
 
       const unlistenState = await subscribePlayerState((nextState) => {
-        if (active) setPlayerState(nextState);
+        if (active) {
+          playerVideoIdRef.current = nextState.videoId;
+          setPlayerState(nextState);
+        }
       });
       const unlistenMode = await subscribeWidgetMode((nextMode) => {
         if (active) setWidgetMode(nextMode);
+      });
+      const unlistenVisibility = await subscribeWidgetVisibility((visible) => {
+        if (active) setIsWidgetVisible(visible);
       });
       const unlistenInnertube = await subscribeInnertube((report) => {
         if (!active) return;
         if (report.endpoint === "next" || report.requestTag === "next") {
           const parsedNext = parseNextPayload(report.payload);
           if (parsedNext.queueItems.length > 0) {
-            setQueueItems(parsedNext.queueItems);
+            setQueueItems((previous) =>
+              mergeQueueItems(previous, parsedNext, playerVideoIdRef.current)
+            );
           }
         }
       });
 
-      unlisteners.push(unlistenState, unlistenMode, unlistenInnertube);
+      unlisteners.push(unlistenState, unlistenMode, unlistenVisibility, unlistenInnertube);
     };
 
     setupWidgetBridge();
@@ -253,7 +268,8 @@ const WidgetMiniPlayer: React.FC = () => {
             <WavyProgressBar
               currentTime={playerState.currentTime}
               duration={playerState.duration}
-              isPlaying={playerState.isPlaying}
+              isPlaying={playerState.isPlaying && isWidgetVisible}
+              trackKey={playerState.videoId}
               onSeek={(seconds) => sendYtmControl({ type: "seek", seconds })}
             />
           </div>
@@ -481,7 +497,8 @@ const WidgetMiniPlayer: React.FC = () => {
         <WavyProgressBar
           currentTime={playerState.currentTime}
           duration={playerState.duration}
-          isPlaying={playerState.isPlaying}
+          isPlaying={playerState.isPlaying && isWidgetVisible}
+          trackKey={playerState.videoId}
           onSeek={(seconds) => sendYtmControl({ type: "seek", seconds })}
         />
 

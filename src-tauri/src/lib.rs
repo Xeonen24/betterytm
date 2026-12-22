@@ -1,8 +1,10 @@
+mod discord_presence;
 mod lockscreen;
 mod media_keys;
 mod state;
 mod taskbar;
 mod taskbar_dock;
+mod webview_memory;
 
 use media_keys::AudioIsolationStatus;
 use state::{AppSnapshot, AppState, InnertubeReport, PlayerState, WidgetMode, YtmControlAction};
@@ -18,6 +20,7 @@ use tauri::{
   WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_positioner::{Position, WindowExt};
 
 const YTM_WINDOW_LABEL: &str = "ytm";
@@ -54,6 +57,13 @@ fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
     browse_id: None,
     continuation: None,
     request_tag: None,
+    title: None,
+    description: None,
+    privacy_status: None,
+    set_video_id: None,
+    before_set_video_id: None,
+    channel_id: None,
+    rate: None,
   };
   if let Err(error) = eval_ytm_action(app, &action) {
     log::warn!("Failed to dispatch {action_type}: {error}");
@@ -103,7 +113,9 @@ fn set_widget_visibility(app: &AppHandle, visible: bool, mode: WidgetMode) -> Re
   let _ = app.emit_to(WIDGET_WINDOW_LABEL, "widget-mode", &mode);
   let _ = app.emit_to(MAIN_WINDOW_LABEL, "widget-mode", &mode);
   let _ = app.emit_to(MAIN_WINDOW_LABEL, "widget-visibility", visible);
+  let _ = app.emit_to(WIDGET_WINDOW_LABEL, "widget-visibility", visible);
 
+  webview_memory::set_low_memory(&widget_window, !visible);
   if visible {
     if mode == WidgetMode::Flyout {
       if !taskbar_dock::position_flyout_above_bar(&widget_window) {
@@ -138,6 +150,27 @@ fn format_tray_tooltip(state: &PlayerState) -> String {
   summary.chars().take(120).collect()
 }
 
+fn is_main_window_out_of_view(app: &AppHandle) -> bool {
+  app
+    .get_webview_window(MAIN_WINDOW_LABEL)
+    .map(|window| {
+      window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true)
+    })
+    .unwrap_or(false)
+}
+
+fn show_track_toast(app: &AppHandle, state: &PlayerState) {
+  if let Err(error) = app
+    .notification()
+    .builder()
+    .title(&state.title)
+    .body(&state.artist)
+    .show()
+  {
+    log::warn!("Failed to show track notification: {error}");
+  }
+}
+
 #[tauri::command]
 fn ytm_report_state(
   webview: WebviewWindow,
@@ -149,7 +182,7 @@ fn ytm_report_state(
     return Err("State updates are locked to the YTM engine webview".to_string());
   }
   let next_tooltip = format_tray_tooltip(&state);
-  let (tooltip_changed, should_auto_hide_signin) = {
+  let (tooltip_changed, should_auto_hide_signin, is_new_toast_track) = {
     let mut guard = app_state
       .lock()
       .map_err(|error| format!("State lock error: {error}"))?;
@@ -163,12 +196,26 @@ fn ytm_report_state(
       guard.ytm_window_visible = false;
     }
     guard.player_state = state.clone();
-    (changed, auto_hide)
+    // Only a playing track counts as seen, so a track that loads paused still notifies
+    let mut is_new_toast_track = false;
+    if state.is_playing && !state.title.is_empty() {
+      let toast_key = format!("{}|{}", state.title, state.artist);
+      if guard.last_toast_key != toast_key {
+        guard.last_toast_key = toast_key;
+        is_new_toast_track = guard.track_toasts;
+      }
+    }
+    (changed, auto_hide, is_new_toast_track)
   };
+
+  if is_new_toast_track && is_main_window_out_of_view(&app) {
+    show_track_toast(&app, &state);
+  }
 
   if should_auto_hide_signin {
     if let Some(ytm_window) = app.get_webview_window(YTM_WINDOW_LABEL) {
       let _ = ytm_window.hide();
+      webview_memory::set_low_memory(&ytm_window, true);
     }
     let _ = app.emit_to(MAIN_WINDOW_LABEL, "ytm-window-visibility", false);
   }
@@ -195,6 +242,7 @@ fn ytm_report_state(
   }
 
   lockscreen::publish_player_state(&state);
+  discord_presence::update(&state);
 
   app
     .emit_to(MAIN_WINDOW_LABEL, "ytm-state", &state)
@@ -214,19 +262,38 @@ fn ytm_report_innertube(
   if webview.label() != YTM_WINDOW_LABEL {
     return Err("Innertube payloads are locked to the YTM engine webview".to_string());
   }
-  if report.error.is_none() && report.request_tag != "search-suggestions" {
-    let mut guard = app_state
-      .lock()
-      .map_err(|error| format!("State lock error: {error}"))?;
-    guard
-      .innertube_cache
-      .insert(report.request_tag.clone(), report.clone());
+  let skip_cache = matches!(
+    report.request_tag.as_str(),
+    "search-suggestions"
+      | "home-more"
+      | "playlist-create"
+      | "playlist-edit"
+      | "playlist-delete"
+      | "song-like"
+      | "subscribe"
+      | "library-save"
+  );
+  if report.endpoint == "next" {
+    let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-innertube", &report);
   }
-  let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-innertube", &report);
-  app
-    .emit_to(MAIN_WINDOW_LABEL, "ytm-innertube", report)
-    .map_err(|error| format!("Failed to emit ytm-innertube: {error}"))?;
-  Ok(())
+  let emit_result = app.emit_to(MAIN_WINDOW_LABEL, "ytm-innertube", &report);
+  if report.error.is_none() && !skip_cache {
+    let is_next_continuation = report.request_tag == "next"
+      && report
+        .payload
+        .get("continuationContents")
+        .and_then(|value| value.get("playlistPanelContinuation"))
+        .is_some();
+    if !is_next_continuation {
+      let mut guard = app_state
+        .lock()
+        .map_err(|error| format!("State lock error: {error}"))?;
+      guard
+        .innertube_cache
+        .insert(report.request_tag.clone(), report);
+    }
+  }
+  emit_result.map_err(|error| format!("Failed to emit ytm-innertube: {error}"))
 }
 
 #[tauri::command]
@@ -260,6 +327,7 @@ fn ytm_toggle_window(
     .map_err(|error| format!("Failed to read visibility: {error}"))?;
   let next_visible = visible.unwrap_or(!currently_visible);
 
+  webview_memory::set_low_memory(&ytm_window, !next_visible);
   if next_visible {
     let _ = ytm_window.set_size(Size::Logical(LogicalSize::new(520.0, 680.0)));
     let _ = ytm_window.center();
@@ -304,18 +372,50 @@ fn ytm_get_state(app_state: State<'_, Mutex<AppState>>) -> Result<AppSnapshot, S
 
 #[tauri::command]
 fn ytm_navigate(app: AppHandle, url: String) -> Result<(), String> {
-  if !url.starts_with("https://music.youtube.com") && !url.starts_with("https://accounts.google.com") {
+  let parsed: tauri::Url = url
+    .parse()
+    .map_err(|error| format!("Invalid URL: {error}"))?;
+  let is_allowed_host = matches!(
+    parsed.host_str(),
+    Some("music.youtube.com" | "accounts.google.com")
+  );
+  if parsed.scheme() != "https" || !is_allowed_host {
     return Err("Navigation restricted to YouTube Music and Google Auth".to_string());
   }
   let ytm_window = app
     .get_webview_window(YTM_WINDOW_LABEL)
     .ok_or_else(|| "YTM engine window not found".to_string())?;
-  let parsed: tauri::Url = url
-    .parse()
-    .map_err(|error| format!("Invalid URL: {error}"))?;
   ytm_window
     .navigate(parsed)
     .map_err(|error| format!("Failed to navigate ytm window: {error}"))
+}
+
+#[tauri::command]
+fn open_in_browser(url: String) -> Result<(), String> {
+  let parsed: tauri::Url = url
+    .parse()
+    .map_err(|error| format!("Invalid URL: {error}"))?;
+  if parsed.scheme() != "https" || parsed.host_str() != Some("music.youtube.com") {
+    return Err("Only YouTube Music links can be opened in the browser".to_string());
+  }
+  tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>)
+    .map_err(|error| format!("Failed to open the browser: {error}"))
+}
+
+#[tauri::command]
+fn app_settings_apply(
+  app_state: State<'_, Mutex<AppState>>,
+  close_to_tray: bool,
+  track_toasts: bool,
+  discord_presence: bool,
+) -> Result<(), String> {
+  let mut guard = app_state
+    .lock()
+    .map_err(|error| format!("State lock error: {error}"))?;
+  guard.close_to_tray = close_to_tray;
+  guard.track_toasts = track_toasts;
+  discord_presence::set_enabled(discord_presence);
+  Ok(())
 }
 
 #[tauri::command]
@@ -357,8 +457,7 @@ fn widget_hide(app: AppHandle) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
-fn main_show(app: AppHandle) -> Result<(), String> {
+fn show_main_window(app: &AppHandle) -> Result<(), String> {
   let main_window = app
     .get_webview_window(MAIN_WINDOW_LABEL)
     .ok_or_else(|| "Main window not found".to_string())?;
@@ -369,7 +468,13 @@ fn main_show(app: AppHandle) -> Result<(), String> {
   main_window
     .set_focus()
     .map_err(|error| format!("Failed to focus main window: {error}"))?;
+  webview_memory::set_low_memory(&main_window, false);
   Ok(())
+}
+
+#[tauri::command]
+fn main_show(app: AppHandle) -> Result<(), String> {
+  show_main_window(&app)
 }
 
 #[tauri::command]
@@ -502,9 +607,15 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
     .skip_taskbar(true)
     .user_agent(CHROME_USER_AGENT)
     .data_directory(data_dir)
-    .additional_browser_args("--renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --js-flags=--max-old-space-size=256")
+    .additional_browser_args("--renderer-process-limit=1 --disable-extensions --disable-background-networking --autoplay-policy=no-user-gesture-required --js-flags=--max-old-space-size=256")
     .initialization_script(include_str!("ytm_bridge.js"))
+    .on_navigation(|url| matches!(url.scheme(), "https" | "about"))
+    .on_page_load(|window, payload| {
+      let host = payload.url().host_str().unwrap_or("unknown site");
+      let _ = window.set_title(&format!("Sign In — {host}"));
+    })
     .build()?;
+  webview_memory::set_low_memory(&ytm_window, true);
 
   let app_handle = app.clone();
   ytm_window.on_window_event(move |event| {
@@ -512,6 +623,7 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
       api.prevent_close();
       if let Some(window) = app_handle.get_webview_window(YTM_WINDOW_LABEL) {
         let _ = window.hide();
+        webview_memory::set_low_memory(&window, true);
         ensure_ytm_on_music_home(&window);
       }
       if let Some(state_handle) = app_handle.try_state::<Mutex<AppState>>() {
@@ -530,6 +642,7 @@ fn configure_widget_window(app: &AppHandle) {
   let Some(widget_window) = app.get_webview_window(WIDGET_WINDOW_LABEL) else {
     return;
   };
+  webview_memory::set_low_memory(&widget_window, true);
   let app_handle = app.clone();
   widget_window.on_window_event(move |event| {
     if let WindowEvent::Focused(false) = event {
@@ -592,10 +705,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     .show_menu_on_left_click(false)
     .on_menu_event(|app_handle, event| match event.id().as_ref() {
       "show-main" => {
-        if let Some(main_window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
-          let _ = main_window.unminimize();
-          let _ = main_window.show();
-          let _ = main_window.set_focus();
+        if let Err(error) = show_main_window(app_handle) {
+          log::warn!("{error}");
         }
       }
       "toggle-taskbar-bar" => {
@@ -688,7 +799,11 @@ pub fn run() {
   let stop_shortcut = media_keys::stop_shortcut();
 
   tauri::Builder::default()
+    .plugin(tauri_plugin_single_instance::init(|app, _arguments, _directory| {
+      let _ = main_show(app.clone());
+    }))
     .plugin(tauri_plugin_positioner::init())
+    .plugin(tauri_plugin_notification::init())
     .plugin(
       tauri_plugin_global_shortcut::Builder::new()
         .with_handler(move |app, shortcut, event| {
@@ -724,6 +839,8 @@ pub fn run() {
       taskbar_bar_toggle,
       media_keys_set_enabled,
       media_keys_rebind,
+      open_in_browser,
+      app_settings_apply,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -734,8 +851,42 @@ pub fn run() {
         )?;
       }
 
+      discord_presence::start();
       spawn_ytm_window(app.handle())?;
       configure_widget_window(app.handle());
+      if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let app_for_main = app.handle().clone();
+        let is_low_memory = AtomicBool::new(false);
+        main_window.on_window_event(move |event| {
+          if matches!(event, WindowEvent::Resized(_)) {
+            if let Some(window) = app_for_main.get_webview_window(MAIN_WINDOW_LABEL) {
+              let is_minimized = window.is_minimized().unwrap_or(false);
+              if is_low_memory.swap(is_minimized, Ordering::Relaxed) != is_minimized {
+                webview_memory::set_low_memory(&window, is_minimized);
+              }
+            }
+          }
+          if let WindowEvent::CloseRequested { api, .. } = event {
+            let close_to_tray = app_for_main
+              .try_state::<Mutex<AppState>>()
+              .and_then(|state| state.lock().ok().map(|guard| guard.close_to_tray))
+              .unwrap_or(false);
+            if close_to_tray {
+              api.prevent_close();
+              if let Some(window) = app_for_main.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = window.hide();
+                webview_memory::set_low_memory(&window, true);
+              }
+              return;
+            }
+          }
+          if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+            if let Some(ytm_window) = app_for_main.get_webview_window(YTM_WINDOW_LABEL) {
+              let _ = ytm_window.hide();
+            }
+          }
+        });
+      }
       if let Some(bar_window) = app.get_webview_window(TASKBAR_BAR_WINDOW_LABEL) {
         taskbar_dock::configure_overlay_styles(&bar_window, true);
       }
@@ -749,10 +900,8 @@ pub fn run() {
           dispatch_simple_ytm_action(app_handle, action);
         }
         "showMain" => {
-          if let Some(main_window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
-            let _ = main_window.unminimize();
-            let _ = main_window.show();
-            let _ = main_window.set_focus();
+          if let Err(error) = show_main_window(app_handle) {
+            log::warn!("{error}");
           }
         }
         _ => {}

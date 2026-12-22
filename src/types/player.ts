@@ -1,6 +1,6 @@
 export type LikeStatus = "LIKE" | "DISLIKE" | "INDIFFERENT";
 export type RepeatMode = "NONE" | "ALL" | "ONE";
-export type NavigationTab = "player" | "home" | "search" | "library";
+export type NavigationTab = "player" | "home" | "explore" | "search" | "library" | "history";
 export type WidgetMode = "tray" | "flyout";
 
 export interface PlayerState {
@@ -20,8 +20,10 @@ export interface PlayerState {
   likeStatus: LikeStatus | string;
   repeatMode: RepeatMode | string;
   shuffleEnabled: boolean;
+  autoplayEnabled?: boolean;
   isSignedIn: boolean;
   engineReady: boolean;
+  playbackRate?: number;
 }
 
 export interface InnertubeReport {
@@ -87,6 +89,7 @@ export interface SearchResultItem {
   videoId: string | null;
   playlistId: string | null;
   browseId: string | null;
+  setVideoId?: string | null;
   title: string;
   subtitle: string;
   artworkUrl: string;
@@ -101,6 +104,7 @@ export interface BrowseCardItem {
   videoId: string | null;
   playlistId: string | null;
   browseId: string | null;
+  setVideoId?: string | null;
   durationText?: string;
 }
 
@@ -132,12 +136,34 @@ export interface YtmControlAction {
     | "previous"
     | "seek"
     | "setVolume"
+    | "setPlaybackRate"
     | "toggleMute"
     | "toggleRepeat"
     | "toggleShuffle"
     | "like"
     | "dislike"
+    | "likeSong"
+    | "unlikeSong"
     | "playWatch"
+    | "startMix"
+    | "playNextInQueue"
+    | "addToQueue"
+    | "removeFromQueue"
+    | "createPlaylist"
+    | "editPlaylist"
+    | "deletePlaylist"
+    | "movePlaylistVideo"
+    | "shufflePlayPlaylist"
+    | "startPlaylistMix"
+    | "playPlaylistNext"
+    | "addPlaylistToQueue"
+    | "addToPlaylist"
+    | "removeFromPlaylist"
+    | "savePlaylistToLibrary"
+    | "removePlaylistFromLibrary"
+    | "subscribe"
+    | "unsubscribe"
+    | "toggleAutoplay"
     | "selectQueueIndex"
     | "search"
     | "searchSuggestions"
@@ -152,6 +178,13 @@ export interface YtmControlAction {
   browseId?: string;
   continuation?: string;
   requestTag?: string;
+  title?: string;
+  description?: string;
+  privacyStatus?: "PUBLIC" | "UNLISTED" | "PRIVATE";
+  setVideoId?: string;
+  beforeSetVideoId?: string;
+  channelId?: string;
+  rate?: number;
 }
 
 export interface DynamicPaletteTokens {
