@@ -141,6 +141,7 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
     return <Volume2 className="h-[17px] w-[17px]" />;
   };
 
+  const hasTrack = Boolean(playerState.videoId);
   const bylineParts = [playerState.artist, playerState.album, playerState.releaseYear].filter(
     (part): part is string => Boolean(part && part.trim().length > 0)
   );
@@ -150,7 +151,7 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
       : "Select a track from Home, Search, or Library";
 
   return (
-    <div className="relative flex h-[76px] shrink-0 items-center justify-between gap-[12px] border-t border-outline-variant/40 bg-surface-container px-[20px]">
+    <div className="relative flex h-[76px] shrink-0 items-center justify-between gap-[12px] border-t border-outline-variant/40 bg-surface-container-low px-[20px]">
       <div
         ref={seekBarRef}
         role="slider"
@@ -164,7 +165,7 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
         onPointerCancel={handleSeekPointerUp}
         className="group/seek absolute -top-[6px] right-0 left-0 z-10 flex h-[14px] cursor-pointer items-center select-none"
       >
-        <div className="relative h-[3px] w-full bg-surface-container-highest transition-[height] group-hover/seek:h-[5px]">
+        <div className="relative h-[3px] w-full bg-outline-variant/40 transition-[height] group-hover/seek:h-[5px]">
           <div
             className="h-full bg-primary"
             style={{ width: `${progressPercent}%` }}
@@ -183,28 +184,40 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
         title="Open full player"
         className="group flex min-w-0 flex-1 cursor-pointer items-center gap-[14px] text-left focus:outline-none"
       >
-        <div className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-surface-container-high">
+        <div className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-[14px] border border-outline-variant/30 bg-surface-container-high/80">
           <ArtworkImage
             src={playerState.artworkUrl}
             alt={playerState.title}
             videoId={playerState.videoId}
-            fallbackIconClassName="h-[22px] w-[22px] text-on-surface-variant"
+            fallbackIconClassName="h-[22px] w-[22px] text-on-surface-variant opacity-70"
           />
           <div className="absolute inset-0 flex items-center justify-center bg-surface-dim/55 opacity-0 transition-opacity group-hover:opacity-100">
             <ChevronUp className="h-[20px] w-[20px] text-primary" />
           </div>
         </div>
         <div className="min-w-0">
-          <div className="truncate text-[14px] font-bold text-on-surface">
+          <div
+            className={
+              hasTrack
+                ? "truncate text-[14px] font-bold text-on-surface"
+                : "truncate text-[14px] font-semibold text-on-surface-variant"
+            }
+          >
             {playerState.title || "Nothing playing"}
           </div>
-          <div className="truncate text-[12px] text-on-surface-variant">
+          <div className="truncate text-[12px] text-on-surface-variant/80">
             {subtitleText}
           </div>
         </div>
       </button>
 
-      <div className="flex shrink-0 items-center gap-[10px]">
+      <div
+        className={
+          hasTrack
+            ? "flex shrink-0 items-center gap-[10px]"
+            : "flex shrink-0 items-center gap-[10px] opacity-65 transition-opacity hover:opacity-100"
+        }
+      >
         <span className="mr-[4px] hidden text-[12px] tabular-nums text-on-surface-variant sm:inline">
           {formatDuration(dragFraction !== null ? dragFraction * playerState.duration : displayedCurrentTime)} / {formatDuration(playerState.duration)}
         </span>

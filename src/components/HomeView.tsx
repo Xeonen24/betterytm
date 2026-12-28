@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { ChevronLeft, ChevronRight, Pin, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Music2, Pin, Play, UserRound } from "lucide-react";
 import type { BrowseCardItem, BrowseChip, BrowseSection } from "../types/player";
 import ArtworkImage from "./ArtworkImage";
 import DurationOrMenuButton from "./DurationOrMenuButton";
@@ -10,6 +10,7 @@ interface HomeViewProps {
   sections: BrowseSection[];
   chips: BrowseChip[];
   activeChipParams: string | null;
+  engineReady: boolean;
   isSignedIn: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
@@ -373,6 +374,7 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
     sections,
     chips,
     activeChipParams,
+    engineReady,
     isSignedIn,
     isLoading,
     isLoadingMore,
@@ -414,6 +416,9 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
     return () => observer.disconnect();
   }, [hasMore, isLoading, isLoadingMore, onLoadMore]);
 
+  const showLoadingSkeleton = sections.length === 0 && !error && (isLoading || !engineReady);
+  const chipSkeletonWidths = [64, 88, 76, 98, 72, 86, 70];
+
   return (
     <div
       ref={scrollRootRef}
@@ -444,18 +449,25 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
         </div>
       ) : null}
 
-      {!isSignedIn ? (
-        <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] bg-tertiary-container px-[18px] py-[14px] text-on-tertiary-container">
-          <div>
-            <p className="text-[13px] font-bold">Google account not signed in</p>
-            <p className="text-[12px] opacity-90">
-              Sign in with Google to unlock personalized Home mixes, recaps, and listening history.
-            </p>
+      {engineReady && !isSignedIn ? (
+        <div className="flex shrink-0 items-center justify-between gap-[14px] rounded-[18px] border border-outline-variant/40 bg-surface-container-low px-[16px] py-[12px]">
+          <div className="flex min-w-0 items-center gap-[12px]">
+            <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-surface-container-high text-primary">
+              <UserRound className="h-[16px] w-[16px]" />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-semibold text-on-surface">
+                Sign in to personalize Home
+              </p>
+              <p className="truncate text-[12px] text-on-surface-variant">
+                Unlock your mixes, recaps, and listening history with Google.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onOpenSignIn}
-            className="shrink-0 cursor-pointer rounded-full bg-on-tertiary-container px-[14px] py-[8px] text-[12px] font-bold text-tertiary-container"
+            className="shrink-0 cursor-pointer rounded-full bg-primary px-[16px] py-[7px] text-[12px] font-bold text-on-primary transition-opacity hover:opacity-90"
           >
             Sign In
           </button>
@@ -463,7 +475,7 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
       ) : null}
 
       {error ? (
-        <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] bg-error/15 px-[18px] py-[12px] text-error">
+        <div className="flex shrink-0 items-center justify-between gap-[12px] rounded-[18px] border border-error/25 bg-error/10 px-[18px] py-[12px] text-error">
           <p className="text-[13px] font-semibold">{error}</p>
           <button
             type="button"
@@ -476,34 +488,112 @@ const HomeView: React.FC<HomeViewProps> = (props) => {
       ) : null}
 
       {sections.length === 0 ? (
-        isLoading ? (
-          <div className="flex flex-col gap-[32px]">
-            {Array.from({ length: 2 }).map((_, shelfIndex) => (
-              <div key={`home-skeleton-${shelfIndex}`} className="space-y-[14px]">
-                <div className="h-[26px] w-[190px] animate-pulse rounded-full bg-surface-container-high" />
-                <div className="flex gap-[16px] overflow-hidden">
-                  {Array.from({ length: 6 }).map((_, cardIndex) => (
-                    <div
-                      key={`home-card-skeleton-${shelfIndex}-${cardIndex}`}
-                      className="flex w-[176px] shrink-0 animate-pulse flex-col gap-[10px] sm:w-[192px]"
-                    >
-                      <div className="aspect-square w-full rounded-[12px] bg-surface-container-high" />
-                      <div className="h-[13px] w-4/5 rounded-full bg-surface-container-high" />
-                      <div className="h-[11px] w-3/5 rounded-full bg-surface-container-high" />
-                    </div>
-                  ))}
+        showLoadingSkeleton ? (
+          <div className="flex flex-col gap-[28px]">
+            <div className="flex flex-col gap-[16px]">
+              <div className="flex items-center gap-[10px] text-on-surface-variant">
+                <Loader2 className="h-[15px] w-[15px] animate-spin text-primary" />
+                <span className="text-[13px] font-medium">
+                  {engineReady
+                    ? "Loading your Home feed..."
+                    : "Connecting to YouTube Music..."}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-[8px] overflow-hidden">
+                {chipSkeletonWidths.map((width, chipIndex) => (
+                  <div
+                    key={`chip-skeleton-${chipIndex}`}
+                    className="h-[34px] shrink-0 animate-pulse rounded-full bg-surface-container-high/80"
+                    style={{ width: `${width}px` }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-[14px]">
+              <div className="flex items-center justify-between">
+                <div className="h-[24px] w-[180px] animate-pulse rounded-full bg-surface-container-high" />
+                <div className="flex gap-[6px]">
+                  <div className="h-[32px] w-[32px] animate-pulse rounded-full bg-surface-container-high/70" />
+                  <div className="h-[32px] w-[32px] animate-pulse rounded-full bg-surface-container-high/70" />
                 </div>
               </div>
-            ))}
+              <div className="flex gap-[16px] overflow-hidden">
+                {Array.from({ length: 6 }).map((_, cardIndex) => (
+                  <div
+                    key={`home-card-top-${cardIndex}`}
+                    className="flex w-[176px] shrink-0 animate-pulse flex-col gap-[10px] sm:w-[192px]"
+                  >
+                    <div className="aspect-square w-full rounded-[12px] bg-surface-container-high/85" />
+                    <div className="h-[13px] w-4/5 rounded-full bg-surface-container-high/80" />
+                    <div className="h-[11px] w-3/5 rounded-full bg-surface-container-high/55" />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-[14px]">
+              <div className="h-[24px] w-[150px] animate-pulse rounded-full bg-surface-container-high" />
+              <div className="flex gap-[18px] overflow-hidden">
+                {Array.from({ length: 3 }).map((_, columnIndex) => (
+                  <div
+                    key={`home-row-col-${columnIndex}`}
+                    className="flex w-[332px] shrink-0 flex-col gap-[8px] sm:w-[356px]"
+                  >
+                    {Array.from({ length: 4 }).map((_, rowIndex) => (
+                      <div
+                        key={`home-row-item-${columnIndex}-${rowIndex}`}
+                        className="flex animate-pulse items-center gap-[12px] rounded-[12px] p-[6px]"
+                      >
+                        <div className="h-[48px] w-[48px] shrink-0 rounded-[8px] bg-surface-container-high/85" />
+                        <div className="flex min-w-0 flex-1 flex-col gap-[7px]">
+                          <div className="h-[12px] w-3/4 rounded-full bg-surface-container-high/80" />
+                          <div className="h-[10px] w-1/2 rounded-full bg-surface-container-high/55" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-[14px]">
+              <div className="h-[24px] w-[210px] animate-pulse rounded-full bg-surface-container-high" />
+              <div className="flex gap-[16px] overflow-hidden">
+                {Array.from({ length: 6 }).map((_, cardIndex) => (
+                  <div
+                    key={`home-card-bottom-${cardIndex}`}
+                    className="flex w-[176px] shrink-0 animate-pulse flex-col gap-[10px] sm:w-[192px]"
+                  >
+                    <div className="aspect-square w-full rounded-[12px] bg-surface-container-high/85" />
+                    <div className="h-[13px] w-2/3 rounded-full bg-surface-container-high/80" />
+                    <div className="h-[11px] w-1/2 rounded-full bg-surface-container-high/55" />
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         ) : (
-          <div className="flex h-[260px] flex-col items-center justify-center gap-[8px] rounded-[24px] bg-surface-container-low p-[24px] text-center text-on-surface-variant">
-            <p className="text-[14px] font-semibold text-on-surface">
-              No shelves loaded yet
-            </p>
-            <p className="max-w-[380px] text-[12px]">
-              Your YouTube Music Home feed loads automatically once ready.
-            </p>
+          <div className="flex min-h-[300px] flex-col items-center justify-center gap-[14px] rounded-[24px] border border-outline-variant/40 bg-surface-container-low p-[32px] text-center">
+            <div className="flex h-[48px] w-[48px] items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant">
+              <Music2 className="h-[22px] w-[22px]" />
+            </div>
+            <div className="space-y-[4px]">
+              <p className="text-[15px] font-semibold text-on-surface">
+                Home feed didn&apos;t load
+              </p>
+              <p className="max-w-[360px] text-[12px] text-on-surface-variant">
+                Try reloading your YouTube Music feed, or sign in for personalized shelves.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="cursor-pointer rounded-full bg-surface-container-high px-[18px] py-[8px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
+            >
+              Retry
+            </button>
           </div>
         )
       ) : (

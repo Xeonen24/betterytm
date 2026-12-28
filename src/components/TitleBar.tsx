@@ -371,8 +371,9 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
             Guest
           </button>
         ) : (
-          <span className="rounded-full bg-surface-container-high px-[8px] py-[2px] text-[11px] font-medium text-on-surface-variant">
-            Connecting
+          <span className="flex items-center gap-[6px] rounded-full border border-outline-variant/40 bg-surface-container-high/80 px-[9px] py-[2px] text-[11px] font-medium text-on-surface-variant">
+            <span className="h-[6px] w-[6px] animate-pulse rounded-full bg-primary" />
+            <span>Connecting</span>
           </span>
         )}
       </div>
@@ -383,7 +384,7 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
           onClick={onOpenCommandPalette}
           aria-label="Command Palette"
           title="Command Palette (Ctrl+Shift+P)"
-          className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[10px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
+          className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full border border-outline-variant/40 bg-surface-container-high/80 px-[10px] text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
         >
           <Command className="h-[13px] w-[13px]" />
           <span className="hidden sm:inline">Commands</span>
@@ -412,28 +413,44 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
         <button
           type="button"
           onClick={onOpenAudioIsolation}
-          title="Audio Isolation & Media Key Lock"
+          title={
+            hasKeyConflict
+              ? `Audio Isolation — ${lockedKeysCount}/4 media keys locked (click to inspect)`
+              : "Audio Isolation & Media Key Lock"
+          }
           className={
             hasKeyConflict
-              ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-error px-[11px] text-[12px] font-semibold text-on-error transition-opacity hover:opacity-90"
+              ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full border border-error/30 bg-error/15 px-[10px] text-[12px] font-semibold text-error transition-colors hover:bg-error/25"
               : audioIsolation.mediaKeys.enabled
-                ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[11px] text-[12px] font-semibold text-primary transition-colors hover:bg-surface-container-highest"
-                : "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[11px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-highest"
+                ? "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full border border-outline-variant/40 bg-surface-container-high/80 px-[10px] text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
+                : "flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full border border-outline-variant/30 bg-surface-container-high/50 px-[10px] text-[12px] font-medium text-on-surface-variant/80 transition-colors hover:bg-surface-container-high hover:text-on-surface"
           }
         >
           {hasKeyConflict ? (
             <ShieldAlert className="h-[13px] w-[13px]" />
           ) : (
-            <ShieldCheck className="h-[13px] w-[13px]" />
+            <ShieldCheck
+              className={
+                audioIsolation.mediaKeys.enabled
+                  ? "h-[13px] w-[13px] text-primary"
+                  : "h-[13px] w-[13px]"
+              }
+            />
           )}
-          <span>{audioIsolation.mediaKeys.enabled ? "Audio Lock" : "Keys Off"}</span>
+          <span>
+            {hasKeyConflict
+              ? `Keys ${lockedKeysCount}/4`
+              : audioIsolation.mediaKeys.enabled
+                ? "Audio Lock"
+                : "Keys Off"}
+          </span>
         </button>
 
         {!isSignedIn || ytmWindowVisible ? (
           <button
             type="button"
             onClick={onOpenSignIn}
-            className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-secondary-container px-[12px] text-[12px] font-semibold text-on-secondary-container transition-opacity hover:opacity-90"
+            className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full border border-outline-variant/50 bg-surface-container-high px-[11px] text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest"
           >
             <ExternalLink className="h-[13px] w-[13px]" />
             <span>{ytmWindowVisible ? "Close Sign In" : "Sign In"}</span>
@@ -461,7 +478,9 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
           {isDarkMode ? <Sun className="h-[15px] w-[15px]" /> : <Moon className="h-[15px] w-[15px]" />}
         </button>
 
-        <div className="ml-[4px] flex items-center gap-[2px]">
+        <div className="mx-[4px] h-[16px] w-[1px] bg-outline-variant/40" />
+
+        <div className="flex items-center gap-[2px]">
           <button
             type="button"
             onClick={handleMinimize}

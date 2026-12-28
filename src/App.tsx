@@ -2969,6 +2969,7 @@ const App: React.FC = () => {
                   sections={homeSections}
                   chips={homeChips}
                   activeChipParams={homeActiveChipParams}
+                  engineReady={playerState.engineReady}
                   isSignedIn={playerState.isSignedIn}
                   isLoading={isBrowseLoading}
                   isLoadingMore={isLoadingMoreHome}
