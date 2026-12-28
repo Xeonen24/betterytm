@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  BarChart3,
   ChevronDown,
+  Command,
   ExternalLink,
   History,
   Library,
@@ -16,6 +18,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Users,
   X,
@@ -43,6 +46,9 @@ interface TitleBarProps {
   audioIsolation: AudioIsolationStatus;
   onOpenAudioIsolation: () => void;
   onOpenSettings: () => void;
+  onOpenAudioFx: () => void;
+  onOpenStats: () => void;
+  onOpenCommandPalette: () => void;
 }
 
 const TitleBar: React.FC<TitleBarProps> = (props) => {
@@ -66,6 +72,9 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
     audioIsolation,
     onOpenAudioIsolation,
     onOpenSettings,
+    onOpenAudioFx,
+    onOpenStats,
+    onOpenCommandPalette,
   } = props;
 
   const lockedKeysCount = [
@@ -89,14 +98,15 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.stopPropagation();
         setIsAccountMenuOpen(false);
       }
     };
     window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [isAccountMenuOpen]);
 
@@ -107,6 +117,7 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
 
   useEffect(() => {
     let active = true;
+    let unlistenResize: (() => void) | null = null;
     const appWindow = getCurrentWindow();
 
     const syncMaximized = async () => {
@@ -118,9 +129,28 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
       }
     };
 
-    syncMaximized();
+    const bindResize = async () => {
+      await syncMaximized();
+      try {
+        const unlisten = await appWindow.onResized(() => {
+          syncMaximized();
+        });
+        if (active) {
+          unlistenResize = unlisten;
+        } else {
+          unlisten();
+        }
+      } catch (_error) {
+        // Ignore in non-Tauri browser preview
+      }
+    };
+
+    bindResize();
     return () => {
       active = false;
+      if (unlistenResize) {
+        unlistenResize();
+      }
     };
   }, []);
 
@@ -284,6 +314,24 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => runAccountAction(onOpenAudioFx)}
+                  className="flex w-full cursor-pointer items-center gap-[10px] rounded-[12px] px-[10px] py-[8px] text-[12px] font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
+                >
+                  <SlidersHorizontal className="h-[14px] w-[14px] text-on-surface-variant" />
+                  <span>Equalizer &amp; Audio</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAccountAction(onOpenStats)}
+                  className="flex w-full cursor-pointer items-center gap-[10px] rounded-[12px] px-[10px] py-[8px] text-[12px] font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
+                >
+                  <BarChart3 className="h-[14px] w-[14px] text-on-surface-variant" />
+                  <span>Listening Stats</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => runAccountAction(onOpenSettings)}
                   className="flex w-full cursor-pointer items-center gap-[10px] rounded-[12px] px-[10px] py-[8px] text-[12px] font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
                 >
@@ -330,6 +378,37 @@ const TitleBar: React.FC<TitleBarProps> = (props) => {
       </div>
 
       <div className="flex items-center gap-[6px]">
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          aria-label="Command Palette"
+          title="Command Palette (Ctrl+Shift+P)"
+          className="flex h-[30px] cursor-pointer items-center gap-[6px] rounded-full bg-surface-container-high px-[10px] text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
+        >
+          <Command className="h-[13px] w-[13px]" />
+          <span className="hidden sm:inline">Commands</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenStats}
+          aria-label="Listening Stats"
+          title="Listening Stats"
+          className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+        >
+          <BarChart3 className="h-[15px] w-[15px]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAudioFx}
+          aria-label="Equalizer and Audio"
+          title="Equalizer & Bass Boost"
+          className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+        >
+          <SlidersHorizontal className="h-[15px] w-[15px]" />
+        </button>
+
         <button
           type="button"
           onClick={onOpenAudioIsolation}

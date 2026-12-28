@@ -64,6 +64,14 @@ const MiniTransportBar: React.FC<MiniTransportBarProps> = (props) => {
   }, [pendingSeekTime, currentTime]);
 
   useEffect(() => {
+    setPendingSeekTime(null);
+    if (pendingSeekTimerRef.current !== null) {
+      window.clearTimeout(pendingSeekTimerRef.current);
+      pendingSeekTimerRef.current = null;
+    }
+  }, [playerState.videoId]);
+
+  useEffect(() => {
     return () => {
       if (pendingSeekTimerRef.current !== null) {
         window.clearTimeout(pendingSeekTimerRef.current);

@@ -42,8 +42,43 @@
     return null;
   }
 
+  let desiredVolume = 1;
+  let desiredMuted = false;
+  let isInternalVolumeReset = false;
+
+  const savedInitialVolume = readSavedVolume();
+  if (savedInitialVolume !== null) {
+    desiredVolume = savedInitialVolume;
+  }
+
   function applyVolumeToEngine(clamped, persist) {
+    desiredVolume = clamped;
+    if (clamped > 0) desiredMuted = false;
+
     const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+    if (outputGainNode && audioContext) {
+      outputGainNode.gain.setTargetAtTime(desiredMuted ? 0 : desiredVolume, audioContext.currentTime, 0.02);
+      if (video && (video.volume !== 1 || video.muted)) {
+        isInternalVolumeReset = true;
+        video.volume = 1;
+        video.muted = false;
+        isInternalVolumeReset = false;
+      }
+      // Keep YTM's internal volume at 100% so track switches never double-attenuate audio
+      if (persist) {
+        try {
+          window.localStorage.setItem(SAVED_VOLUME_KEY, String(clamped));
+          const ytVolume = JSON.stringify({
+            data: JSON.stringify({ volume: 100, muted: false }),
+            expiration: Date.now() + 365 * 24 * 60 * 60 * 1000,
+            creation: Date.now(),
+          });
+          window.localStorage.setItem("yt-player-volume", ytVolume);
+        } catch (_error) {}
+      }
+      return;
+    }
+
     if (video) {
       video.volume = clamped;
       if (clamped > 0 && video.muted) video.muted = false;
@@ -76,6 +111,251 @@
 
   let desiredPlaybackRate = 1;
   let isPlaybackRateChosen = false;
+
+  const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  const AUDIO_FX_STORAGE_KEY = "betterytm_audio_fx";
+  const DEFAULT_AUDIO_FX = {
+    enabled: false,
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    bassBoost: 0,
+  };
+  let audioFxConfig = readSavedAudioFx();
+  let audioContext = null;
+  let audioSourceNode = null;
+  let connectedAudioVideo = null;
+  const failedAudioVideos = typeof WeakSet === "function" ? new WeakSet() : null;
+  let eqFilterNodes = [];
+  let bassBoostNode = null;
+  let outputGainNode = null;
+  let analyserNode = null;
+  let analyserBuffer = null;
+  let visualizerEnabled = false;
+  let visualizerTimerId = null;
+
+  function readSavedAudioFx() {
+    try {
+      const raw = window.localStorage.getItem(AUDIO_FX_STORAGE_KEY);
+      if (!raw) return Object.assign({}, DEFAULT_AUDIO_FX);
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return Object.assign({}, DEFAULT_AUDIO_FX);
+      const rawBands = Array.isArray(parsed.bands) ? parsed.bands : [];
+      const bands = EQ_FREQUENCIES.map(function (_freq, index) {
+        const value = Number(rawBands[index]);
+        return Number.isFinite(value) ? Math.max(-12, Math.min(12, value)) : 0;
+      });
+      return {
+        enabled: Boolean(parsed.enabled),
+        bands: bands,
+        bassBoost: Number.isFinite(Number(parsed.bassBoost))
+          ? Math.max(0, Math.min(10, Number(parsed.bassBoost)))
+          : 0,
+      };
+    } catch (_error) {
+      return Object.assign({}, DEFAULT_AUDIO_FX);
+    }
+  }
+
+  function needsAudioGraph() {
+    const hasEqBoost =
+      audioFxConfig.enabled &&
+      (audioFxConfig.bassBoost > 0 ||
+        audioFxConfig.bands.some(function (gain) {
+          return gain !== 0;
+        }));
+    return visualizerEnabled || hasEqBoost;
+  }
+
+  function disconnectAudioGraphNodes() {
+    const nodes = [audioSourceNode, bassBoostNode, analyserNode, outputGainNode].concat(eqFilterNodes);
+    for (const node of nodes) {
+      if (node && typeof node.disconnect === "function") {
+        try {
+          node.disconnect();
+        } catch (_error) {}
+      }
+    }
+    audioSourceNode = null;
+    eqFilterNodes = [];
+    bassBoostNode = null;
+    outputGainNode = null;
+    analyserNode = null;
+    analyserBuffer = null;
+  }
+
+  function ensureAudioGraph(video) {
+    if (!video || !needsAudioGraph()) return false;
+    if (failedAudioVideos && failedAudioVideos.has(video)) return false;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (typeof AudioCtx !== "function") return false;
+
+    try {
+      if (!audioContext) {
+        audioContext = new AudioCtx();
+      }
+      if (audioContext.state === "suspended" && !video.paused) {
+        audioContext.resume().catch(function () {});
+      }
+
+      if (connectedAudioVideo !== video) {
+        disconnectAudioGraphNodes();
+        audioSourceNode = audioContext.createMediaElementSource(video);
+        connectedAudioVideo = video;
+
+        let previousNode = audioSourceNode;
+        for (let index = 0; index < EQ_FREQUENCIES.length; index += 1) {
+          const filter = audioContext.createBiquadFilter();
+          if (index === 0) {
+            filter.type = "lowshelf";
+          } else if (index === EQ_FREQUENCIES.length - 1) {
+            filter.type = "highshelf";
+          } else {
+            filter.type = "peaking";
+            filter.Q.value = 1.4;
+          }
+          filter.frequency.value = EQ_FREQUENCIES[index];
+          filter.gain.value = 0;
+          previousNode.connect(filter);
+          eqFilterNodes.push(filter);
+          previousNode = filter;
+        }
+
+        bassBoostNode = audioContext.createBiquadFilter();
+        bassBoostNode.type = "lowshelf";
+        bassBoostNode.frequency.value = 85;
+        bassBoostNode.gain.value = 0;
+        previousNode.connect(bassBoostNode);
+        previousNode = bassBoostNode;
+
+        analyserNode = audioContext.createAnalyser();
+        analyserNode.fftSize = 512;
+        analyserNode.minDecibels = -85;
+        analyserNode.maxDecibels = -18;
+        analyserNode.smoothingTimeConstant = 0.72;
+        analyserBuffer = new Uint8Array(analyserNode.frequencyBinCount);
+        previousNode.connect(analyserNode);
+
+        // Apply user volume/mute AFTER analyser so visualizer stays independent of volume
+        const savedVolume = readSavedVolume();
+        if (savedVolume !== null) {
+          desiredVolume = savedVolume;
+        } else if (Number.isFinite(video.volume)) {
+          desiredVolume = Math.max(0, Math.min(1, video.volume));
+        }
+        desiredMuted = Boolean(video.muted);
+        outputGainNode = audioContext.createGain();
+        outputGainNode.gain.value = desiredMuted ? 0 : desiredVolume;
+        analyserNode.connect(outputGainNode);
+        outputGainNode.connect(audioContext.destination);
+
+        if (video.volume !== 1 || video.muted) {
+          isInternalVolumeReset = true;
+          video.volume = 1;
+          video.muted = false;
+          isInternalVolumeReset = false;
+        }
+        const moviePlayer = document.getElementById("movie_player");
+        if (moviePlayer && typeof moviePlayer.setVolume === "function") {
+          try {
+            moviePlayer.setVolume(100);
+            if (typeof moviePlayer.unMute === "function") {
+              moviePlayer.unMute();
+            }
+          } catch (_error) {}
+        }
+        try {
+          window.localStorage.setItem(
+            "yt-player-volume",
+            JSON.stringify({
+              data: JSON.stringify({ volume: 100, muted: false }),
+              expiration: Date.now() + 365 * 24 * 60 * 60 * 1000,
+              creation: Date.now(),
+            })
+          );
+        } catch (_error) {}
+      }
+
+      applyAudioFxToNodes();
+      return true;
+    } catch (error) {
+      if (failedAudioVideos && video) {
+        failedAudioVideos.add(video);
+      }
+      disconnectAudioGraphNodes();
+      connectedAudioVideo = null;
+      if (video) {
+        video.volume = desiredVolume;
+        video.muted = desiredMuted;
+      }
+      console.warn("[BetterYTM] Audio graph unavailable:", error);
+      return false;
+    }
+  }
+
+  function applyAudioFxToNodes() {
+    if (!audioContext || eqFilterNodes.length === 0) return;
+    const now = audioContext.currentTime;
+    for (let index = 0; index < eqFilterNodes.length; index += 1) {
+      const targetGain = audioFxConfig.enabled ? audioFxConfig.bands[index] || 0 : 0;
+      eqFilterNodes[index].gain.setTargetAtTime(targetGain, now, 0.03);
+    }
+    if (bassBoostNode) {
+      const targetBoost = audioFxConfig.enabled ? audioFxConfig.bassBoost : 0;
+      bassBoostNode.gain.setTargetAtTime(targetBoost, now, 0.03);
+    }
+  }
+
+  function emitVisualizerLevels() {
+    if (!visualizerEnabled || !analyserNode || !analyserBuffer || !audioContext) return;
+    const video = getVideoElement();
+    if (!video || video.paused || video.ended || audioContext.state !== "running") return;
+
+    analyserNode.getByteFrequencyData(analyserBuffer);
+    const targetBars = 24;
+    const levels = [];
+    const sampleRate = audioContext.sampleRate || 48000;
+    const binCount = analyserBuffer.length;
+    const hzPerBin = sampleRate / 2 / binCount;
+    const minHz = 45;
+    const maxHz = Math.min(14000, sampleRate / 2 - hzPerBin);
+    const logRatio = Math.log(maxHz / minHz);
+
+    for (let index = 0; index < targetBars; index += 1) {
+      const freqStart = minHz * Math.exp((index / targetBars) * logRatio);
+      const freqEnd = minHz * Math.exp(((index + 1) / targetBars) * logRatio);
+      const startBin = Math.max(0, Math.min(binCount - 1, Math.floor(freqStart / hzPerBin)));
+      const endBin = Math.max(startBin, Math.min(binCount - 1, Math.ceil(freqEnd / hzPerBin)));
+
+      let peak = 0;
+      let sum = 0;
+      let count = 0;
+      for (let bin = startBin; bin <= endBin; bin += 1) {
+        const value = analyserBuffer[bin] || 0;
+        if (value > peak) peak = value;
+        sum += value;
+        count += 1;
+      }
+      const avg = count > 0 ? sum / count : 0;
+      // Blend peak + average so transients pop without losing body
+      const blended = (peak * 0.6 + avg * 0.4) / 255;
+      // Perceptual tilt compensation balances highs against naturally louder bass
+      const tilt = 0.78 + 1.35 * (index / (targetBars - 1));
+      const normalized = Math.max(0, Math.min(1, Math.pow(blended * tilt, 0.85)));
+      levels.push(Math.round(normalized * 1000) / 1000);
+    }
+    invokeTauri("ytm_report_audio_levels", { levels: levels });
+  }
+
+  function syncVisualizerLoop() {
+    if (visualizerEnabled) {
+      ensureAudioGraph(getVideoElement());
+      if (visualizerTimerId === null) {
+        visualizerTimerId = setInterval(emitVisualizerLevels, 42);
+      }
+    } else if (visualizerTimerId !== null) {
+      clearInterval(visualizerTimerId);
+      visualizerTimerId = null;
+    }
+  }
   function isAdShowing() {
     const moviePlayer = document.getElementById("movie_player");
     return Boolean(
@@ -940,6 +1220,10 @@
 
     const response = await originalFetch(input, init);
 
+    if (endpointMeta && response && (response.status === 401 || response.status === 403)) {
+      resetCapturedAuth();
+    }
+
     // "player" requests only supply auth context; no window uses their payload
     if (endpointMeta && endpointMeta.endpoint !== "player" && response && response.ok) {
       const cloned = response.clone();
@@ -1031,10 +1315,19 @@
     });
   }
 
+  const INNERTUBE_TIMEOUT_MS = 15000;
+
+  function resetCapturedAuth() {
+    capturedAuth.headers = {};
+    capturedAuth.context = null;
+    capturedAuth.apiKey = null;
+  }
+
   async function waitForInnertubeConfig() {
     const maxAttempts = 30;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const apiKey = capturedAuth.apiKey || getYtcfgValue("INNERTUBE_API_KEY");
+      // Prefer live ytcfg values over captured startup values so rotations apply immediately
+      const apiKey = getYtcfgValue("INNERTUBE_API_KEY") || capturedAuth.apiKey;
       const context = getYtcfgValue("INNERTUBE_CONTEXT") || capturedAuth.context;
       if (apiKey && context) {
         return { apiKey: apiKey, context: context };
@@ -1047,8 +1340,53 @@
     return { apiKey: null, context: null };
   }
 
-  async function callInnertube(endpoint, body, requestTag) {
+  function buildInnertubeHeaders(config) {
+    const headers = Object.assign({}, capturedAuth.headers);
+    headers["content-type"] = "application/json";
+    headers["x-origin"] = "https://music.youtube.com";
+
+    const clientName =
+      getYtcfgValue("INNERTUBE_CONTEXT_CLIENT_NAME") ||
+      headers["x-youtube-client-name"] ||
+      "67";
+    headers["x-youtube-client-name"] = String(clientName);
+
+    const clientVersion =
+      getYtcfgValue("INNERTUBE_CLIENT_VERSION") ||
+      (config.context.client && config.context.client.clientVersion) ||
+      headers["x-youtube-client-version"] ||
+      "1.20250101.01.00";
+    headers["x-youtube-client-version"] = String(clientVersion);
+
+    const visitorData =
+      getYtcfgValue("VISITOR_DATA") ||
+      (config.context.client && config.context.client.visitorData) ||
+      headers["x-goog-visitor-id"];
+    if (visitorData) {
+      headers["x-goog-visitor-id"] = String(visitorData);
+    }
+
+    const sessionIndex = getYtcfgValue("SESSION_INDEX");
+    if (sessionIndex !== null && sessionIndex !== undefined && sessionIndex !== "") {
+      headers["x-goog-authuser"] = String(sessionIndex);
+    }
+
+    const delegatedId = getYtcfgValue("DELEGATED_SESSION_ID");
+    if (delegatedId) {
+      headers["x-goog-pageid"] = String(delegatedId);
+    }
+
+    const loggedIn = getYtcfgValue("LOGGED_IN");
+    if (typeof loggedIn === "boolean") {
+      headers["x-youtube-bootstrap-logged-in"] = String(loggedIn);
+    }
+
+    return headers;
+  }
+
+  async function callInnertube(endpoint, body, requestTag, isRetry) {
     const resolvedTag = requestTag || inferRequestTag(endpoint, body);
+    let timeoutId = null;
     try {
       const config = await waitForInnertubeConfig();
       if (!config.apiKey || !config.context) {
@@ -1061,44 +1399,12 @@
         return;
       }
 
-      const headers = Object.assign({}, capturedAuth.headers);
-      headers["content-type"] = "application/json";
-      headers["x-origin"] = "https://music.youtube.com";
-      if (!headers["x-youtube-client-name"]) {
-        const clientName = getYtcfgValue("INNERTUBE_CONTEXT_CLIENT_NAME") || "67";
-        headers["x-youtube-client-name"] = String(clientName);
-      }
-      if (!headers["x-youtube-client-version"]) {
-        const clientVersion =
-          getYtcfgValue("INNERTUBE_CLIENT_VERSION") ||
-          (config.context.client && config.context.client.clientVersion) ||
-          "1.20250101.01.00";
-        headers["x-youtube-client-version"] = String(clientVersion);
-      }
-      if (!headers["x-goog-visitor-id"]) {
-        const visitorData =
-          getYtcfgValue("VISITOR_DATA") ||
-          (config.context.client && config.context.client.visitorData);
-        if (visitorData) {
-          headers["x-goog-visitor-id"] = String(visitorData);
-        }
-      }
-      if (!headers["x-goog-authuser"]) {
-        const sessionIndex = getYtcfgValue("SESSION_INDEX");
-        if (sessionIndex !== null && sessionIndex !== undefined && sessionIndex !== "") {
-          headers["x-goog-authuser"] = String(sessionIndex);
-        }
-      }
-      if (!headers["x-goog-pageid"]) {
-        const delegatedId = getYtcfgValue("DELEGATED_SESSION_ID");
-        if (delegatedId) {
-          headers["x-goog-pageid"] = String(delegatedId);
-        }
-      }
-
+      const headers = buildInnertubeHeaders(config);
       const auth = await buildSapisidAuthorization();
       if (auth) {
         headers["authorization"] = auth;
+      } else {
+        delete headers["authorization"];
       }
 
       const requestPayload = { context: config.context };
@@ -1108,6 +1414,14 @@
         }
       }
 
+      const abortController =
+        typeof AbortController === "function" ? new AbortController() : null;
+      if (abortController) {
+        timeoutId = setTimeout(function () {
+          abortController.abort();
+        }, INNERTUBE_TIMEOUT_MS);
+      }
+
       const response = await originalFetch(
         `https://music.youtube.com/youtubei/v1/${endpoint}?key=${encodeURIComponent(config.apiKey)}&prettyPrint=false`,
         {
@@ -1115,10 +1429,31 @@
           credentials: "include",
           headers: headers,
           body: JSON.stringify(requestPayload),
+          signal: abortController ? abortController.signal : undefined,
         }
       );
 
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+
       if (!response.ok) {
+        const isMutation =
+          endpoint === "playlist/create" ||
+          endpoint === "playlist/delete" ||
+          endpoint === "browse/edit_playlist" ||
+          endpoint.startsWith("like/") ||
+          endpoint.startsWith("subscription/");
+        const shouldRetry =
+          !isRetry &&
+          (response.status === 401 ||
+            response.status === 403 ||
+            (!isMutation && response.status === 400));
+        if (shouldRetry) {
+          resetCapturedAuth();
+          return callInnertube(endpoint, body, resolvedTag, true);
+        }
         reportInnertubeError(
           endpoint,
           body,
@@ -1143,11 +1478,20 @@
         },
       });
     } catch (error) {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      const isTimeout = error && error.name === "AbortError";
       reportInnertubeError(
         endpoint,
         body,
         resolvedTag,
-        error && error.message ? error.message : "Failed to reach YouTube Music."
+        isTimeout
+          ? "Request to YouTube Music timed out."
+          : error && error.message
+            ? error.message
+            : "Failed to reach YouTube Music."
       );
     }
   }
@@ -1161,10 +1505,33 @@
       if (savedVolume !== null) {
         applyVolumeToEngine(savedVolume, false);
       }
-      const events = ["play", "pause", "loadedmetadata", "durationchange", "volumechange", "seeked"];
+      const events = ["play", "playing", "pause", "loadedmetadata", "durationchange", "volumechange", "seeked"];
       for (const eventName of events) {
         video.addEventListener(eventName, function () {
-          if (eventName === "loadedmetadata" || eventName === "play") applyPlaybackRate(video);
+          if (eventName === "loadedmetadata" || eventName === "play" || eventName === "playing") {
+            applyPlaybackRate(video);
+            ensureAudioGraph(video);
+            if (
+              audioContext &&
+              audioContext.state === "suspended" &&
+              (eventName === "play" || eventName === "playing")
+            ) {
+              audioContext.resume().catch(function () {});
+            }
+          }
+          if (eventName === "volumechange") {
+            if (isInternalVolumeReset) return;
+            if (outputGainNode && audioContext) {
+              // Never copy YTM's internal volume back into desiredVolume (prevents double-attenuation)
+              if (video.muted || video.volume < 0.999) {
+                isInternalVolumeReset = true;
+                video.volume = 1;
+                video.muted = false;
+                isInternalVolumeReset = false;
+              }
+              return;
+            }
+          }
           emitPlaybackState(true);
         });
       }
@@ -1172,6 +1539,9 @@
         emitPlaybackState(false);
       });
       applyPlaybackRate(video);
+      if (needsAudioGraph()) {
+        ensureAudioGraph(video);
+      }
     }
     return video;
   }
@@ -1454,8 +1824,16 @@
     const duration = timing.duration;
     const currentTime = timing.currentTime;
     const isPlaying = video ? !video.paused && !video.ended : false;
-    const volume = video && Number.isFinite(video.volume) ? video.volume : 1;
-    const isMuted = video ? Boolean(video.muted) : false;
+    const volume = outputGainNode
+      ? desiredVolume
+      : video && Number.isFinite(video.volume)
+        ? video.volume
+        : 1;
+    const isMuted = outputGainNode
+      ? desiredMuted
+      : video
+        ? Boolean(video.muted)
+        : false;
 
     if (navigator.mediaSession && video && video.readyState > 0) {
       const targetPlaybackState = isPlaying ? "playing" : "paused";
@@ -1666,6 +2044,14 @@
 
   window.__BETTERYTM_CONTROL__ = function (action) {
     if (!action || !action.type) return;
+    try {
+      handleControlAction(action);
+    } catch (error) {
+      console.warn("[BetterYTM] Control action failed:", action.type, error);
+    }
+  };
+
+  function handleControlAction(action) {
     const video = getVideoElement();
     switch (action.type) {
       case "playPause": {
@@ -1781,6 +2167,36 @@
         }
         break;
       }
+      case "setAudioFx": {
+        const nextBands = Array.isArray(action.bands)
+          ? EQ_FREQUENCIES.map(function (_freq, index) {
+              const value = Number(action.bands[index]);
+              return Number.isFinite(value) ? Math.max(-12, Math.min(12, value)) : 0;
+            })
+          : audioFxConfig.bands;
+        audioFxConfig = {
+          enabled: typeof action.enabled === "boolean" ? action.enabled : audioFxConfig.enabled,
+          bands: nextBands,
+          bassBoost:
+            typeof action.bassBoost === "number" && Number.isFinite(action.bassBoost)
+              ? Math.max(0, Math.min(10, action.bassBoost))
+              : audioFxConfig.bassBoost,
+        };
+        try {
+          window.localStorage.setItem(AUDIO_FX_STORAGE_KEY, JSON.stringify(audioFxConfig));
+        } catch (_error) {}
+        if (needsAudioGraph()) {
+          ensureAudioGraph(video);
+        } else {
+          applyAudioFxToNodes();
+        }
+        break;
+      }
+      case "setVisualizerEnabled": {
+        visualizerEnabled = Boolean(action.enabled);
+        syncVisualizerLoop();
+        break;
+      }
       case "setVolume": {
         if (typeof action.volume === "number" && Number.isFinite(action.volume)) {
           const clamped = Math.max(0, Math.min(1, action.volume));
@@ -1790,12 +2206,20 @@
         break;
       }
       case "toggleMute": {
-        if (!clickSelector(["ytmusic-player-bar .volume", "ytmusic-player-bar tp-yt-paper-icon-button.volume"])) {
-          if (video) video.muted = !video.muted;
-        }
-        setTimeout(function () {
+        if (outputGainNode && audioContext) {
+          desiredMuted = !desiredMuted;
+          outputGainNode.gain.setTargetAtTime(desiredMuted ? 0 : desiredVolume, audioContext.currentTime, 0.02);
           emitPlaybackState(true);
-        }, 60);
+        } else if (!clickSelector(["ytmusic-player-bar .volume", "ytmusic-player-bar tp-yt-paper-icon-button.volume"])) {
+          if (video) video.muted = !video.muted;
+          setTimeout(function () {
+            emitPlaybackState(true);
+          }, 60);
+        } else {
+          setTimeout(function () {
+            emitPlaybackState(true);
+          }, 60);
+        }
         break;
       }
       case "toggleRepeat": {
@@ -2316,7 +2740,7 @@
       default:
         break;
     }
-  };
+  }
 
   function injectLowMemoryStyles() {
     try {
@@ -2352,7 +2776,17 @@
 
   setInterval(function () {
     observeRealYtmQueue();
-    applyPlaybackRate(getVideoElement());
+    const activeVideo = getVideoElement();
+    applyPlaybackRate(activeVideo);
+    if (activeVideo && outputGainNode && (activeVideo.volume !== 1 || activeVideo.muted)) {
+      isInternalVolumeReset = true;
+      activeVideo.volume = 1;
+      activeVideo.muted = false;
+      isInternalVolumeReset = false;
+    }
+    if (activeVideo && !activeVideo.paused && audioContext && audioContext.state === "suspended") {
+      audioContext.resume().catch(function () {});
+    }
     emitPlaybackState(false);
     const activeVideoId = readVideoIdFromUrl();
     if (!activeVideoId) return;

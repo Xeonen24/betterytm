@@ -88,6 +88,12 @@ pub struct YtmControlAction {
   pub channel_id: Option<String>,
   #[serde(default)]
   pub rate: Option<f64>,
+  #[serde(default)]
+  pub enabled: Option<bool>,
+  #[serde(default)]
+  pub bands: Option<Vec<f64>>,
+  #[serde(default)]
+  pub bass_boost: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

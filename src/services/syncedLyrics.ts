@@ -52,6 +52,8 @@ export async function fetchSyncedLyrics(
     return null;
   }
 
+  let fallbackPlainLyrics: LyricsData | null = null;
+
   try {
     const exactParams = new URLSearchParams({
       track_name: cleanedTitle,
@@ -71,9 +73,7 @@ export async function fetchSyncedLyrics(
       if (lyrics && lyrics.isSynced) {
         return lyrics;
       }
-      if (lyrics) {
-        return lyrics;
-      }
+      fallbackPlainLyrics = lyrics;
     }
   } catch (_error) {
     // Fall through to search endpoint
@@ -86,12 +86,12 @@ export async function fetchSyncedLyrics(
     });
     const searchResponse = await fetch(`https://lrclib.net/api/search?${searchParams.toString()}`);
     if (!searchResponse.ok) {
-      return null;
+      return fallbackPlainLyrics;
     }
 
     const records = (await searchResponse.json()) as LrclibTrackRecord[];
     if (!Array.isArray(records) || records.length === 0) {
-      return null;
+      return fallbackPlainLyrics;
     }
 
     const targetDuration = Number.isFinite(durationSeconds) && durationSeconds > 10 ? durationSeconds : null;
@@ -104,6 +104,10 @@ export async function fetchSyncedLyrics(
       return recordToLyricsData(syncedMatch);
     }
 
+    if (fallbackPlainLyrics) {
+      return fallbackPlainLyrics;
+    }
+
     const durationMatch = records.find((record) => {
       if (typeof record.plainLyrics !== "string" || !record.plainLyrics.trim()) return false;
       if (targetDuration === null || typeof record.duration !== "number") return true;
@@ -111,6 +115,6 @@ export async function fetchSyncedLyrics(
     });
     return durationMatch ? recordToLyricsData(durationMatch) : null;
   } catch (_error) {
-    return null;
+    return fallbackPlainLyrics;
   }
 }

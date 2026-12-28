@@ -140,6 +140,10 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
   }, [focusSignal]);
 
   useEffect(() => {
+    setQueryInput(lastQuery);
+  }, [lastQuery]);
+
+  useEffect(() => {
     setActiveSuggestionIndex(-1);
   }, [suggestions]);
 
@@ -259,7 +263,7 @@ const SearchView: React.FC<SearchViewProps> = (props) => {
             className="h-[48px] w-full rounded-full bg-surface-container-high pr-[18px] pl-[44px] text-[14px] font-medium text-on-surface placeholder:text-on-surface-variant/70 focus:ring-2 focus:ring-primary focus:outline-none"
           />
           {showSuggestionsDropdown ? (
-            <div className="absolute top-[54px] right-0 left-0 z-30 overflow-hidden rounded-[20px] border border-outline-variant/70 bg-surface-container p-[6px] shadow-2xl">
+            <div className="absolute top-[54px] right-0 left-0 z-20 overflow-hidden rounded-[20px] border border-outline-variant/70 bg-surface-container p-[6px] shadow-2xl">
               {suggestions.map((suggestion, suggestionIndex) => {
                 const isHighlighted = suggestionIndex === activeSuggestionIndex;
                 return (

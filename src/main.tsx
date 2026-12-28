@@ -1,6 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import LyricsOverlayWindow from "./components/LyricsOverlayWindow";
+import QuickLauncherWindow from "./components/QuickLauncherWindow";
 import TaskbarMiniBar from "./components/TaskbarMiniBar";
 import WidgetMiniPlayer from "./components/WidgetMiniPlayer";
 import "./index.css";
@@ -8,8 +10,10 @@ import "./index.css";
 const windowParam = new URLSearchParams(window.location.search).get("window");
 const isWidgetWindow = windowParam === "widget";
 const isTaskbarWindow = windowParam === "taskbar";
+const isLyricsWindow = windowParam === "lyrics";
+const isLauncherWindow = windowParam === "launcher";
 
-if (isWidgetWindow || isTaskbarWindow) {
+if (isWidgetWindow || isTaskbarWindow || isLyricsWindow || isLauncherWindow) {
   document.documentElement.classList.add("widget-window");
 }
 
@@ -26,6 +30,12 @@ document.addEventListener("contextmenu", (event) => {
 });
 
 const renderRootView = (): React.ReactNode => {
+  if (isLauncherWindow) {
+    return <QuickLauncherWindow />;
+  }
+  if (isLyricsWindow) {
+    return <LyricsOverlayWindow />;
+  }
   if (isTaskbarWindow) {
     return <TaskbarMiniBar />;
   }

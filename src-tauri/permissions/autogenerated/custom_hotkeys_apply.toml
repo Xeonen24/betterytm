@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-custom-hotkeys-apply"
+description = "Enables the custom_hotkeys_apply command without any pre-configured scope."
+commands.allow = ["custom_hotkeys_apply"]
+
+[[permission]]
+identifier = "deny-custom-hotkeys-apply"
+description = "Denies the custom_hotkeys_apply command without any pre-configured scope."
+commands.deny = ["custom_hotkeys_apply"]

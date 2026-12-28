@@ -7,11 +7,14 @@ import {
   Menu,
   Mic2,
   Play,
+  PictureInPicture2,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -29,6 +32,7 @@ import type {
   QueueItem,
 } from "../types/player";
 import ArtworkImage from "./ArtworkImage";
+import AudioVisualizer from "./AudioVisualizer";
 import DragSilhouette, { DropGuideBar, type DragGhostInfo } from "./DragSilhouette";
 import DurationOrMenuButton from "./DurationOrMenuButton";
 import ExpressivePlayButton from "./ExpressivePlayButton";
@@ -62,6 +66,13 @@ interface NowPlayingViewProps {
   sleepTimerLabel?: string | null;
   onSelectSleepTimer?: (option: SleepTimerOption) => void;
   onSelectPlaybackRate: (rate: number) => void;
+  onOpenAudioFx?: () => void;
+  isAudioFxActive?: boolean;
+  onOpenLyricCard?: (activeIndex: number) => void;
+  lyricsOverlayVisible?: boolean;
+  lyricsOverlayClickThrough?: boolean;
+  onToggleLyricsOverlay?: () => void;
+  onToggleLyricsOverlayLock?: () => void;
   onSelectRelatedItem: (item: BrowseCardItem) => void;
   onRequestLyrics: (browseId: string) => void;
   onRequestRelated: (browseId: string) => void;
@@ -135,6 +146,13 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     sleepTimerLabel,
     onSelectSleepTimer,
     onSelectPlaybackRate,
+    onOpenAudioFx,
+    isAudioFxActive,
+    onOpenLyricCard,
+    lyricsOverlayVisible,
+    lyricsOverlayClickThrough,
+    onToggleLyricsOverlay,
+    onToggleLyricsOverlayLock,
     onSelectRelatedItem,
     onRequestLyrics,
     onRequestRelated,
@@ -224,17 +242,19 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("blur", handlePointerUp);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("blur", handlePointerUp);
       document.body.style.cursor = "";
     };
   }, [onReorderQueue]);
   const lastRequestedLyricsIdRef = useRef<string | null>(null);
   const lastRequestedRelatedIdRef = useRef<string | null>(null);
   const activeLyricLineRef = useRef<HTMLButtonElement>(null);
-  const activeQueueItemRef = useRef<HTMLButtonElement>(null);
+  const activeQueueItemRef = useRef<HTMLDivElement>(null);
   const sidePanelScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -304,7 +324,7 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
 
   const handleSelectSideTab = (nextTab: SidePanelTab) => {
     setSideTab(nextTab);
-    if (nextTab === "lyrics" && lyricsBrowseId) {
+    if (nextTab === "lyrics" && lyricsBrowseId && !lyricsData) {
       onRequestLyrics(lyricsBrowseId);
     } else if (nextTab === "related" && relatedBrowseId && relatedSections.length === 0) {
       onRequestRelated(relatedBrowseId);
@@ -318,25 +338,38 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
     <div className="grid h-full grid-cols-1 gap-[24px] overflow-hidden p-[24px] lg:grid-cols-12">
       <section className="relative flex flex-col justify-between rounded-[28px] bg-surface-container-low p-[24px] lg:col-span-7">
         <div className="flex flex-1 flex-col items-center justify-center gap-[18px]">
-          <motion.div
-            animate={{ scale: playerState.isPlaying ? 1 : 0.95 }}
-            transition={{ type: "spring", stiffness: 420, damping: 26 }}
-            className="relative flex aspect-square w-full max-w-[300px] items-center justify-center overflow-hidden rounded-[26px] bg-surface-container-high shadow-2xl"
-          >
-            {playerState.artworkUrl || playerState.videoId ? (
-              <ArtworkImage
-                src={playerState.artworkUrl}
-                alt={playerState.title}
-                videoId={playerState.videoId}
-                fallbackIconClassName="h-[54px] w-[54px] text-on-surface-variant opacity-60"
+          <div className="relative flex w-full max-w-[300px] items-center justify-center">
+            {playerState.isPlaying ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-[22px] rounded-full bg-primary/20 blur-3xl transition-opacity duration-500"
               />
-            ) : (
-              <div className="flex flex-col items-center gap-[10px] text-on-surface-variant">
-                <Disc3 className="h-[54px] w-[54px] opacity-60" />
-                <span className="text-[13px] font-medium">No active track</span>
-              </div>
-            )}
-          </motion.div>
+            ) : null}
+            <motion.div
+              animate={{ scale: playerState.isPlaying ? 1 : 0.95 }}
+              transition={{ type: "spring", stiffness: 420, damping: 26 }}
+              className="relative flex aspect-square w-full max-w-[300px] items-center justify-center overflow-hidden rounded-[26px] bg-surface-container-high shadow-2xl"
+            >
+              {playerState.artworkUrl || playerState.videoId ? (
+                <ArtworkImage
+                  src={playerState.artworkUrl}
+                  alt={playerState.title}
+                  videoId={playerState.videoId}
+                  fallbackIconClassName="h-[54px] w-[54px] text-on-surface-variant opacity-60"
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-[10px] text-on-surface-variant">
+                  <Disc3 className="h-[54px] w-[54px] opacity-60" />
+                  <span className="text-[13px] font-medium">No active track</span>
+                </div>
+              )}
+            </motion.div>
+          </div>
+
+          <AudioVisualizer
+            isPlaying={playerState.isPlaying}
+            className="block h-[28px] w-full max-w-[300px]"
+          />
 
           <div className="flex w-full max-w-[460px] items-start justify-between gap-[12px]">
             <div className="min-w-0 flex-1">
@@ -414,16 +447,6 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
               >
                 <ThumbsUp className="h-[16px] w-[16px]" />
               </button>
-              {onSelectSleepTimer ? (
-                <SleepTimerButton
-                  activeLabel={sleepTimerLabel ?? null}
-                  onSelect={onSelectSleepTimer}
-                />
-              ) : null}
-              <PlaybackSpeedPopover
-                rate={playerState.playbackRate ?? 1}
-                onSelect={onSelectPlaybackRate}
-              />
               {playerState.videoId && onOpenSongMenu ? (
                 <button
                   type="button"
@@ -546,6 +569,34 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
             <span className="w-[34px] text-right text-[11px] font-semibold tabular-nums text-on-surface-variant">
               {volumeValue}%
             </span>
+          </div>
+
+          <div className="flex items-center justify-center gap-[8px]">
+            {onSelectSleepTimer ? (
+              <SleepTimerButton
+                activeLabel={sleepTimerLabel ?? null}
+                onSelect={onSelectSleepTimer}
+              />
+            ) : null}
+            <PlaybackSpeedPopover
+              rate={playerState.playbackRate ?? 1}
+              onSelect={onSelectPlaybackRate}
+            />
+            {onOpenAudioFx ? (
+              <button
+                type="button"
+                onClick={onOpenAudioFx}
+                aria-label="Equalizer and Audio FX"
+                title="Equalizer & Bass Boost"
+                className={
+                  isAudioFxActive
+                    ? "flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-full bg-primary-container text-on-primary-container transition-opacity hover:opacity-90"
+                    : "flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-full bg-surface-container-high text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
+                }
+              >
+                <SlidersHorizontal className="h-[16px] w-[16px]" />
+              </button>
+            ) : null}
           </div>
 
           {!hasTrack && !playerState.isSignedIn ? (
@@ -681,12 +732,16 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                           <span className="h-[1px] flex-1 bg-outline-variant/60" />
                         </div>
                       ) : null}
-                      <button
+                      <div
                         ref={isCurrent ? activeQueueItemRef : undefined}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         data-queue-index={queueIndex}
                         onPointerDown={(event) => {
                           if (!onReorderQueue || event.button !== 0) return;
+                          if (event.target instanceof HTMLElement && event.target.closest("button")) {
+                            return;
+                          }
                           queueDragStateRef.current = {
                             startIndex: queueIndex,
                             startY: event.clientY,
@@ -699,6 +754,12 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                         onClick={() => {
                           if (suppressQueueClickRef.current) return;
                           onSelectQueueItem(item);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onSelectQueueItem(item);
+                          }
                         }}
                         onContextMenu={(event) => {
                           if (!onOpenSongMenu) return;
@@ -782,7 +843,7 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                             {item.durationText}
                           </span>
                         ) : null}
-                      </button>
+                      </div>
                     </React.Fragment>
                   );
                 })}
@@ -791,6 +852,47 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
           ) : sideTab === "lyrics" ? (
             lyricsData ? (
               <div className="flex flex-col gap-[10px] p-[8px]">
+                {(onOpenLyricCard || onToggleLyricsOverlay) ? (
+                  <div className="mb-[4px] flex items-center justify-end gap-[6px]">
+                    {onToggleLyricsOverlay ? (
+                      <button
+                        type="button"
+                        onClick={onToggleLyricsOverlay}
+                        className={
+                          lyricsOverlayVisible
+                            ? "flex cursor-pointer items-center gap-[5px] rounded-full bg-primary-container px-[11px] py-[5px] text-[11px] font-bold text-on-primary-container"
+                            : "flex cursor-pointer items-center gap-[5px] rounded-full bg-surface-container-high px-[11px] py-[5px] text-[11px] font-semibold text-on-surface-variant hover:text-on-surface"
+                        }
+                      >
+                        <PictureInPicture2 className="h-[12px] w-[12px]" />
+                        <span>{lyricsOverlayVisible ? "Overlay On" : "Overlay"}</span>
+                      </button>
+                    ) : null}
+                    {lyricsOverlayVisible && onToggleLyricsOverlayLock ? (
+                      <button
+                        type="button"
+                        onClick={onToggleLyricsOverlayLock}
+                        className={
+                          lyricsOverlayClickThrough
+                            ? "flex cursor-pointer items-center gap-[5px] rounded-full bg-error/20 px-[11px] py-[5px] text-[11px] font-bold text-error hover:bg-error hover:text-on-error"
+                            : "flex cursor-pointer items-center gap-[5px] rounded-full bg-surface-container-high px-[11px] py-[5px] text-[11px] font-semibold text-on-surface-variant hover:text-on-surface"
+                        }
+                      >
+                        <span>{lyricsOverlayClickThrough ? "Unlock Overlay" : "Lock Overlay"}</span>
+                      </button>
+                    ) : null}
+                    {onOpenLyricCard ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLyricCard(activeSyncedIndex)}
+                        className="flex cursor-pointer items-center gap-[5px] rounded-full bg-surface-container-high px-[11px] py-[5px] text-[11px] font-semibold text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container"
+                      >
+                        <Share2 className="h-[12px] w-[12px]" />
+                        <span>Share Card</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {lyricsData.lines.map((line, lineIndex) => {
                   const isActive = lyricsData.isSynced && lineIndex === activeSyncedIndex;
                   const isPast =
@@ -871,10 +973,17 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                   <h3 className="text-[14px] font-extrabold text-on-surface">{section.title}</h3>
                   <div className="flex flex-col gap-[6px]">
                     {section.items.map((item, itemIndex) => (
-                      <button
+                      <div
                         key={`${item.id}-${itemIndex}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onSelectRelatedItem(item)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onSelectRelatedItem(item);
+                          }
+                        }}
                         onContextMenu={(event) => {
                           if (!item.videoId || !onOpenSongMenu) return;
                           event.preventDefault();
@@ -927,7 +1036,7 @@ const NowPlayingView: React.FC<NowPlayingViewProps> = (props) => {
                             }}
                           />
                         ) : null}
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </div>

@@ -19,7 +19,7 @@ mod platform {
   use std::time::Duration;
   use tauri::{AppHandle, Manager, WebviewWindow};
   use windows::core::PCWSTR;
-  use windows::Win32::Foundation::{HWND, RECT};
+  use windows::Win32::Foundation::{HWND, POINT, RECT};
   use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
   };
@@ -29,9 +29,10 @@ mod platform {
     QUNS_RUNNING_D3D_FULL_SCREEN,
   };
   use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetWindowLongW, GetWindowRect, IsWindowVisible, SetWindowLongW,
-    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    FindWindowExW, FindWindowW, GetCursorPos, GetWindowLongW, GetWindowRect, IsWindowVisible,
+    SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
   };
 
   const BAR_LOGICAL_WIDTH: i32 = 252;
@@ -312,18 +313,109 @@ mod platform {
     DOCK_ENABLED.load(Ordering::Relaxed)
   }
 
+  pub fn position_overlay_above_taskbar(window: &WebviewWindow) -> bool {
+    let Ok(raw_hwnd) = window.hwnd() else {
+      return false;
+    };
+    let hwnd = HWND(raw_hwnd.0 as _);
+    configure_overlay_styles(window, true);
+
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+      return false;
+    }
+    let width = (rect.right - rect.left).max(1);
+    let height = (rect.bottom - rect.top).max(1);
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let margin_bottom = scale_px(20, dpi);
+
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut monitor_info = MONITORINFO {
+      cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+      ..Default::default()
+    };
+    if !unsafe { GetMonitorInfoW(monitor, &mut monitor_info).as_bool() } {
+      return false;
+    }
+
+    let work = monitor_info.rcWork;
+    let x = work.left + ((work.right - work.left - width) / 2).max(0);
+    let y = (work.bottom - height - margin_bottom).max(work.top);
+
+    unsafe {
+      let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOPMOST),
+        x,
+        y,
+        0,
+        0,
+        SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+      );
+    }
+    true
+  }
+
+  pub fn is_cursor_in_overlay_unlock_hotspot(window: &WebviewWindow) -> bool {
+    let Ok(raw_hwnd) = window.hwnd() else {
+      return false;
+    };
+    let hwnd = HWND(raw_hwnd.0 as _);
+    if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+      return false;
+    }
+    let mut rect = RECT::default();
+    let mut cursor = POINT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err()
+      || unsafe { GetCursorPos(&mut cursor) }.is_err()
+    {
+      return false;
+    }
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let hotspot_width = scale_px(96, dpi);
+    let hotspot_height = scale_px(56, dpi);
+    let inside_x = cursor.x >= rect.right - hotspot_width && cursor.x <= rect.right;
+    let inside_y = cursor.y >= rect.top && cursor.y <= rect.top + hotspot_height;
+    inside_x && inside_y
+  }
+
+  pub fn keep_overlay_topmost(window: &WebviewWindow) {
+    let Ok(raw_hwnd) = window.hwnd() else {
+      return;
+    };
+    let hwnd = HWND(raw_hwnd.0 as _);
+    if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+      return;
+    }
+    unsafe {
+      let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOPMOST),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+      );
+    }
+  }
+
   pub fn start_dock_sync_loop(app: AppHandle) {
     thread::spawn(move || {
       thread::sleep(Duration::from_millis(500));
       loop {
-        if is_dock_enabled() {
-          let app_handle = app.clone();
-          let _ = app.run_on_main_thread(move || {
+        let app_handle = app.clone();
+        let dock_enabled = is_dock_enabled();
+        let _ = app.run_on_main_thread(move || {
+          if dock_enabled {
             if let Some(bar_window) = app_handle.get_webview_window("taskbar-bar") {
               sync_taskbar_bar_now(&bar_window);
             }
-          });
-        }
+          }
+          if let Some(lyrics_window) = app_handle.get_webview_window("lyrics-overlay") {
+            keep_overlay_topmost(&lyrics_window);
+          }
+        });
         thread::sleep(Duration::from_millis(450));
       }
     });
@@ -335,6 +427,13 @@ mod platform {
   use tauri::{AppHandle, WebviewWindow};
 
   pub fn configure_overlay_styles(_window: &WebviewWindow, _no_activate: bool) {}
+  pub fn position_overlay_above_taskbar(_window: &WebviewWindow) -> bool {
+    false
+  }
+  pub fn keep_overlay_topmost(_window: &WebviewWindow) {}
+  pub fn is_cursor_in_overlay_unlock_hotspot(_window: &WebviewWindow) -> bool {
+    false
+  }
   pub fn position_flyout_above_bar(_widget_window: &WebviewWindow) -> bool {
     false
   }
@@ -349,6 +448,7 @@ mod platform {
 }
 
 pub use platform::{
-  configure_overlay_styles, hide_window_no_activate, is_dock_enabled, position_flyout_above_bar,
-  set_dock_enabled, start_dock_sync_loop,
+  configure_overlay_styles, hide_window_no_activate, is_cursor_in_overlay_unlock_hotspot,
+  is_dock_enabled, keep_overlay_topmost, position_flyout_above_bar,
+  position_overlay_above_taskbar, set_dock_enabled, start_dock_sync_loop,
 };

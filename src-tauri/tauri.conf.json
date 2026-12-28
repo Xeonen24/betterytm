@@ -22,8 +22,7 @@
         "resizable": true,
         "fullscreen": false,
         "dragDropEnabled": false,
-        "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "widget",
@@ -38,8 +37,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       },
       {
         "label": "taskbar-bar",
@@ -54,8 +52,37 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "dataDirectory": "main-profile",
-        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
+      },
+      {
+        "label": "lyrics-overlay",
+        "url": "index.html?window=lyrics",
+        "title": "BetterYTM Lyrics Overlay",
+        "width": 680,
+        "height": 116,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
+      },
+      {
+        "label": "quick-launcher",
+        "url": "index.html?window=launcher",
+        "title": "BetterYTM Quick Search",
+        "width": 520,
+        "height": 420,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-background-networking --js-flags=--max-old-space-size=192"
       }
     ],
     "security": {

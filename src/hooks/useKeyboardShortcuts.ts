@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 interface ShortcutHandlers {
   onPlayPause: () => void;
@@ -15,9 +15,13 @@ interface ShortcutHandlers {
 }
 
 export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
+  const handlersRef = useRef<ShortcutHandlers>(handlers);
+  handlersRef.current = handlers;
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (handlers.isSuspended) return;
+      const current = handlersRef.current;
+      if (current.isSuspended) return;
 
       const target = event.target;
       const isEditing =
@@ -29,12 +33,12 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        handlers.onFocusSearch();
+        current.onFocusSearch();
         return;
       }
 
       if (event.key === "Escape") {
-        handlers.onEscape();
+        current.onEscape();
         return;
       }
 
@@ -45,47 +49,47 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
       switch (event.key) {
         case " ":
           event.preventDefault();
-          handlers.onPlayPause();
+          current.onPlayPause();
           break;
         case "ArrowRight":
           event.preventDefault();
-          handlers.onSeekRelative(5);
+          current.onSeekRelative(5);
           break;
         case "ArrowLeft":
           event.preventDefault();
-          handlers.onSeekRelative(-5);
+          current.onSeekRelative(-5);
           break;
         case "ArrowUp":
           event.preventDefault();
-          handlers.onVolumeRelative(0.05);
+          current.onVolumeRelative(0.05);
           break;
         case "ArrowDown":
           event.preventDefault();
-          handlers.onVolumeRelative(-0.05);
+          current.onVolumeRelative(-0.05);
           break;
         case "m":
         case "M":
-          handlers.onToggleMute();
+          current.onToggleMute();
           break;
         case "l":
         case "L":
-          handlers.onLike();
+          current.onLike();
           break;
         case "n":
         case "N":
-          handlers.onNext();
+          current.onNext();
           break;
         case "p":
         case "P":
-          handlers.onPrevious();
+          current.onPrevious();
           break;
         case "/":
           event.preventDefault();
-          handlers.onFocusSearch();
+          current.onFocusSearch();
           break;
         case "?":
           event.preventDefault();
-          handlers.onOpenSettings();
+          current.onOpenSettings();
           break;
         default:
           break;
@@ -94,5 +98,5 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handlers]);
+  }, []);
 }

@@ -13,6 +13,7 @@
   },
   "permissions": [
     "allow-ytm-report-state",
-    "allow-ytm-report-innertube"
+    "allow-ytm-report-innertube",
+    "allow-ytm-report-audio-levels"
   ]
 }

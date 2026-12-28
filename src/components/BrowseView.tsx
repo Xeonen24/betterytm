@@ -262,10 +262,12 @@ const BrowseView: React.FC<BrowseViewProps> = (props) => {
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("blur", handlePointerUp);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("blur", handlePointerUp);
       document.body.style.cursor = "";
     };
   }, [onMovePlaylistItem]);
@@ -903,6 +905,9 @@ const BrowseView: React.FC<BrowseViewProps> = (props) => {
                         data-set-video-id={canDragReorder ? item.setVideoId ?? undefined : undefined}
                         onPointerDown={(event) => {
                           if (!canDragReorder || !item.setVideoId || event.button !== 0) return;
+                          if (event.target instanceof HTMLElement && event.target.closest("button")) {
+                            return;
+                          }
                           playlistDragStateRef.current = {
                             startSetVideoId: item.setVideoId,
                             startY: event.clientY,

@@ -8,6 +8,8 @@ import type {
   WidgetMode,
   YtmControlAction,
 } from "../types/player";
+import type { CustomHotkeyBinding, CustomHotkeyStatus } from "./customHotkeys";
+import type { LyricsOverlayConfig, LyricsOverlayPayload } from "./lyricsOverlay";
 
 export async function sendYtmControl(action: YtmControlAction): Promise<void> {
   try {
@@ -237,5 +239,127 @@ export async function subscribeAudioIsolation(
 ): Promise<UnlistenFn> {
   return listen<AudioIsolationStatus>("audio-isolation-status", (event) => {
     handler(event.payload);
+  });
+}
+
+export async function subscribeAudioLevels(
+  handler: (levels: number[]) => void
+): Promise<UnlistenFn> {
+  return listen<number[]>("ytm-audio-levels", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function applyCustomHotkeys(
+  bindings: CustomHotkeyBinding[]
+): Promise<CustomHotkeyStatus[]> {
+  try {
+    return await invoke<CustomHotkeyStatus[]>("custom_hotkeys_apply", { bindings });
+  } catch (error) {
+    console.error("custom_hotkeys_apply failed:", error);
+    return [];
+  }
+}
+
+export async function setLyricsOverlayVisible(visible?: boolean): Promise<boolean> {
+  try {
+    return await invoke<boolean>("lyrics_overlay_set_visible", {
+      visible: typeof visible === "boolean" ? visible : null,
+    });
+  } catch (error) {
+    console.error("lyrics_overlay_set_visible failed:", error);
+    return false;
+  }
+}
+
+export async function setLyricsOverlayClickThrough(enabled: boolean): Promise<boolean> {
+  try {
+    return await invoke<boolean>("lyrics_overlay_set_click_through", { enabled });
+  } catch (error) {
+    console.error("lyrics_overlay_set_click_through failed:", error);
+    return false;
+  }
+}
+
+export async function publishLyricsOverlayState(payload: LyricsOverlayPayload): Promise<void> {
+  try {
+    await invoke("lyrics_overlay_publish_state", { payload });
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function publishLyricsOverlayConfig(config: LyricsOverlayConfig): Promise<void> {
+  try {
+    await invoke("lyrics_overlay_publish_config", { config });
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function subscribeLyricsOverlayState(
+  handler: (payload: LyricsOverlayPayload) => void
+): Promise<UnlistenFn> {
+  return listen<LyricsOverlayPayload>("lyrics-overlay-state", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeLyricsOverlayConfig(
+  handler: (config: LyricsOverlayConfig) => void
+): Promise<UnlistenFn> {
+  return listen<LyricsOverlayConfig>("lyrics-overlay-config", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeLyricsOverlayVisible(
+  handler: (visible: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("lyrics-overlay-visible", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeLyricsOverlayClickThrough(
+  handler: (enabled: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("lyrics-overlay-click-through", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeLyricsOverlayHoverUnlock(
+  handler: (active: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("lyrics-overlay-hover-unlock", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function toggleQuickLauncher(visible?: boolean): Promise<boolean> {
+  try {
+    return await invoke<boolean>("quick_launcher_toggle", {
+      visible: typeof visible === "boolean" ? visible : null,
+    });
+  } catch (error) {
+    console.error("quick_launcher_toggle failed:", error);
+    return false;
+  }
+}
+
+export async function hideQuickLauncher(): Promise<void> {
+  try {
+    await invoke("quick_launcher_hide");
+  } catch (_error) {
+    // Ignore outside Tauri
+  }
+}
+
+export async function subscribeQuickLauncherOpened(
+  handler: () => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("quick-launcher-opened", () => {
+    handler();
   });
 }

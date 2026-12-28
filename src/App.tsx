@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import AudioFxModal from "./components/AudioFxModal";
 import AudioIsolationModal from "./components/AudioIsolationModal";
 import BrowseView from "./components/BrowseView";
+import CommandPaletteModal, { type PaletteCommand } from "./components/CommandPaletteModal";
 import DeletePlaylistModal from "./components/DeletePlaylistModal";
 import HomeView from "./components/HomeView";
+import LyricCardModal from "./components/LyricCardModal";
 import MiniTransportBar from "./components/MiniTransportBar";
 import NavigationRail from "./components/NavigationRail";
 import NewPlaylistModal from "./components/NewPlaylistModal";
@@ -20,27 +23,70 @@ import SongContextMenu, {
   type SongContextMenuState,
   type SongMenuTarget,
 } from "./components/SongContextMenu";
+import StatsModal from "./components/StatsModal";
 import TitleBar from "./components/TitleBar";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import {
+  EQ_PRESETS,
+  readAudioFxSettings,
+  saveAudioFxSettings,
+  type AudioFxSettings,
+} from "./services/audioFx";
+import { clearAudioLevels, setAudioLevels } from "./services/audioLevels";
+import {
+  hotkeysToBindings,
+  readCustomHotkeys,
+  saveCustomHotkeys,
+  type CustomHotkeyMap,
+  type CustomHotkeyStatus,
+} from "./services/customHotkeys";
+import {
+  readLyricsOverlayConfig,
+  saveLyricsOverlayConfig,
+  type LyricsOverlayConfig,
+} from "./services/lyricsOverlay";
+import {
+  readListeningStats,
+  recordListeningProgress,
+  resetListeningStats,
+  saveListeningStats,
+  type ListeningStats,
+} from "./services/listeningStats";
+import {
+  buildSmartMixes,
+  smartMixToBrowseItems,
+  smartMixToCard,
+  type SmartMix,
+} from "./services/smartMixes";
 import { getPlaybackTime, setPlaybackTime } from "./services/playbackClock";
 import {
   readAppSettings,
   saveAppSettings,
   type AppSettings,
 } from "./services/appSettings";
+import { downloadLocalBackupFile } from "./services/localBackup";
 import { fetchSyncedLyrics } from "./services/syncedLyrics";
 import {
+  applyCustomHotkeys,
   fetchInitialAppSnapshot,
   openYtmAccountChooser,
   openYtmSignIn,
   openYtmSignOut,
+  publishLyricsOverlayConfig,
+  publishLyricsOverlayState,
   rebindMediaKeys,
   sendYtmControl,
+  setLyricsOverlayClickThrough,
+  setLyricsOverlayVisible,
   setMediaKeysEnabled,
   subscribeAudioIsolation,
+  subscribeAudioLevels,
   subscribeInnertube,
+  subscribeLyricsOverlayClickThrough,
+  subscribeLyricsOverlayVisible,
   subscribePlayerState,
   subscribeYtmWindowVisibility,
+  toggleQuickLauncher,
   toggleTaskbarBar,
   applyNativeSettings,
   openInBrowser,
@@ -209,12 +255,322 @@ const App: React.FC = () => {
   const [audioIsolation, setAudioIsolation] =
     useState<AudioIsolationStatus>(INITIAL_AUDIO_ISOLATION);
   const [isIsolationModalOpen, setIsIsolationModalOpen] = useState<boolean>(false);
+  const [audioFxSettings, setAudioFxSettings] = useState<AudioFxSettings>(readAudioFxSettings);
+  const [isAudioFxOpen, setIsAudioFxOpen] = useState<boolean>(false);
+  const [isStatsOpen, setIsStatsOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [isLyricCardOpen, setIsLyricCardOpen] = useState<boolean>(false);
+  const [lyricCardActiveIndex, setLyricCardActiveIndex] = useState<number>(0);
+  const [lyricsOverlayVisible, setLyricsOverlayVisibleState] = useState<boolean>(false);
+  const [lyricsOverlayConfig, setLyricsOverlayConfig] = useState<LyricsOverlayConfig>(
+    readLyricsOverlayConfig
+  );
+  const [customHotkeys, setCustomHotkeys] = useState<CustomHotkeyMap>(readCustomHotkeys);
+  const [customHotkeyStatuses, setCustomHotkeyStatuses] = useState<CustomHotkeyStatus[]>([]);
+  const [listeningStats, setListeningStats] = useState<ListeningStats>(readListeningStats);
+  const statsRef = useRef<ListeningStats>(listeningStats);
+  const statsDirtyRef = useRef<boolean>(false);
+  const statsTrackRef = useRef<{
+    videoId: string;
+    listenedSeconds: number;
+    playCounted: boolean;
+    lastPlaybackTime: number;
+  }>({ videoId: "", listenedSeconds: 0, playCounted: false, lastPlaybackTime: 0 });
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() => !document.hidden);
   const [ytmWindowVisible, setYtmWindowVisible] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsPageVisible(!document.hidden);
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    saveCustomHotkeys(customHotkeys);
+    let active = true;
+    const syncHotkeys = async () => {
+      const statuses = await applyCustomHotkeys(hotkeysToBindings(customHotkeys));
+      if (active) setCustomHotkeyStatuses(statuses);
+    };
+    syncHotkeys();
+    return () => {
+      active = false;
+    };
+  }, [customHotkeys]);
+
+  useEffect(() => {
+    saveLyricsOverlayConfig(lyricsOverlayConfig);
+    publishLyricsOverlayConfig(lyricsOverlayConfig);
+  }, [lyricsOverlayConfig]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+    const bindOverlayListeners = async () => {
+      const unlistenVisible = await subscribeLyricsOverlayVisible((visible) => {
+        if (active) setLyricsOverlayVisibleState(visible);
+      });
+      const unlistenClick = await subscribeLyricsOverlayClickThrough((enabled) => {
+        if (active) {
+          setLyricsOverlayConfig((previous) =>
+            previous.clickThrough === enabled ? previous : { ...previous, clickThrough: enabled }
+          );
+        }
+      });
+      unlisteners.push(unlistenVisible, unlistenClick);
+    };
+    bindOverlayListeners();
+    return () => {
+      active = false;
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    saveAudioFxSettings(audioFxSettings);
+    if (!playerState.engineReady) return;
+    sendYtmControl({
+      type: "setAudioFx",
+      enabled: audioFxSettings.enabled,
+      bands: audioFxSettings.bands,
+      bassBoost: audioFxSettings.bassBoost,
+    });
+  }, [audioFxSettings, playerState.engineReady]);
+
+  useEffect(() => {
+    if (!playerState.engineReady) return;
+    const shouldVisualize = isPlayerOpen && isPageVisible;
+    sendYtmControl({
+      type: "setVisualizerEnabled",
+      enabled: shouldVisualize,
+    });
+    if (!shouldVisualize) {
+      clearAudioLevels();
+    }
+  }, [isPageVisible, isPlayerOpen, playerState.engineReady]);
+
+  useEffect(() => {
+    const flushStats = () => {
+      if (!statsDirtyRef.current) return;
+      statsDirtyRef.current = false;
+      saveListeningStats(statsRef.current);
+      setListeningStats(statsRef.current);
+    };
+    window.addEventListener("beforeunload", flushStats);
+    return () => {
+      window.removeEventListener("beforeunload", flushStats);
+      flushStats();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isStatsOpen && statsDirtyRef.current) {
+      statsDirtyRef.current = false;
+      saveListeningStats(statsRef.current);
+      setListeningStats(statsRef.current);
+    }
+  }, [isStatsOpen]);
+
+  useEffect(() => {
+    const activeVideoId = playerState.videoId;
+    if (activeVideoId && statsTrackRef.current.videoId !== activeVideoId) {
+      statsTrackRef.current = {
+        videoId: activeVideoId,
+        listenedSeconds: 0,
+        playCounted: false,
+        lastPlaybackTime: getPlaybackTime(),
+      };
+    }
+    if (!playerState.isPlaying || !activeVideoId || !playerState.title) {
+      if (statsDirtyRef.current) {
+        statsDirtyRef.current = false;
+        saveListeningStats(statsRef.current);
+        setListeningStats(statsRef.current);
+      }
+      return;
+    }
+
+    let lastTickMs = Date.now();
+    let unsavedTicks = 0;
+    const intervalId = window.setInterval(() => {
+      const nowMs = Date.now();
+      const deltaSeconds = Math.min(5, Math.max(0, (nowMs - lastTickMs) / 1000));
+      lastTickMs = nowMs;
+      if (deltaSeconds <= 0) return;
+
+      const tracker = statsTrackRef.current;
+      const currentPlaybackTime = getPlaybackTime();
+      // Detect Repeat-One or full replay restart on the same videoId
+      if (
+        tracker.playCounted &&
+        playerState.duration > 10 &&
+        tracker.lastPlaybackTime >= playerState.duration * 0.6 &&
+        currentPlaybackTime < 5
+      ) {
+        tracker.listenedSeconds = 0;
+        tracker.playCounted = false;
+      }
+      tracker.lastPlaybackTime = currentPlaybackTime;
+      tracker.listenedSeconds += deltaSeconds;
+      const playThreshold =
+        playerState.duration > 0 ? Math.min(30, Math.max(10, playerState.duration * 0.5)) : 30;
+      const shouldCountPlay = !tracker.playCounted && tracker.listenedSeconds >= playThreshold;
+      if (shouldCountPlay) {
+        tracker.playCounted = true;
+      }
+
+      statsRef.current = recordListeningProgress(
+        statsRef.current,
+        {
+          videoId: activeVideoId,
+          title: playerState.title,
+          artist: playerState.artist,
+          album: playerState.album,
+          artworkUrl: playerState.artworkUrl,
+        },
+        deltaSeconds,
+        shouldCountPlay
+      );
+      statsDirtyRef.current = true;
+      unsavedTicks += 1;
+      if (shouldCountPlay || unsavedTicks >= 10) {
+        unsavedTicks = 0;
+        statsDirtyRef.current = false;
+        saveListeningStats(statsRef.current);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [
+    playerState.album,
+    playerState.artist,
+    playerState.artworkUrl,
+    playerState.duration,
+    playerState.isPlaying,
+    playerState.title,
+    playerState.videoId,
+  ]);
+
+  useEffect(() => {
+    const handlePaletteShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsCommandPaletteOpen((previous) => {
+          const nextOpen = !previous;
+          if (nextOpen) {
+            setIsSettingsOpen(false);
+            setIsAudioFxOpen(false);
+            setIsStatsOpen(false);
+            setIsIsolationModalOpen(false);
+            setIsLyricCardOpen(false);
+            setSongMenuState(null);
+            setPlaylistMenuState(null);
+          }
+          return nextOpen;
+        });
+      }
+    };
+    window.addEventListener("keydown", handlePaletteShortcut, true);
+    return () => window.removeEventListener("keydown", handlePaletteShortcut, true);
+  }, []);
 
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [lyricsData, setLyricsData] = useState<LyricsData | null>(null);
   const [lyricsBrowseId, setLyricsBrowseId] = useState<string | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!lyricsOverlayVisible) return;
+    let lastSignature = "";
+
+    const pushOverlayState = () => {
+      const currentMs = (getPlaybackTime() + 0.35) * 1000;
+      let activeLine = "";
+      let nextLine = "";
+      let lineProgress = 0;
+      const isSynced = Boolean(lyricsData?.isSynced);
+
+      if (lyricsData && lyricsData.lines.length > 0) {
+        if (isSynced) {
+          let activeIdx = -1;
+          for (let index = 0; index < lyricsData.lines.length; index += 1) {
+            const lineStart = lyricsData.lines[index].startMs;
+            if (lineStart !== null && lineStart <= currentMs) {
+              activeIdx = index;
+            }
+          }
+          if (activeIdx >= 0) {
+            activeLine = lyricsData.lines[activeIdx].text;
+            const currentStart = lyricsData.lines[activeIdx].startMs ?? 0;
+            let nextIdx = -1;
+            for (let index = activeIdx + 1; index < lyricsData.lines.length; index += 1) {
+              if (lyricsData.lines[index].text.trim()) {
+                nextIdx = index;
+                break;
+              }
+            }
+            if (nextIdx >= 0) {
+              nextLine = lyricsData.lines[nextIdx].text;
+              const nextStart = lyricsData.lines[nextIdx].startMs;
+              if (nextStart !== null && nextStart > currentStart) {
+                lineProgress = Math.max(
+                  0,
+                  Math.min(1, (currentMs - currentStart) / (nextStart - currentStart))
+                );
+              }
+            }
+          } else {
+            const firstLine = lyricsData.lines.find((line) => line.text.trim());
+            nextLine = firstLine?.text ?? "";
+          }
+        } else {
+          // Don't freeze the first unsynced lyric line on the overlay
+          activeLine = playerState.title || "BetterYTM";
+          nextLine = playerState.artist
+            ? `${playerState.artist} • No synced lyrics`
+            : "No synced lyrics";
+        }
+      } else {
+        activeLine = playerState.title || "Play a song to show live lyrics";
+        nextLine = playerState.artist || "";
+      }
+
+      const progressBucket = isSynced ? Math.round(lineProgress * 40) : 0;
+      const signature = `${playerState.videoId}|${playerState.isPlaying}|${activeLine}|${nextLine}|${progressBucket}`;
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+
+      void publishLyricsOverlayState({
+        activeLine,
+        nextLine,
+        lineProgress,
+        title: playerState.title,
+        artist: playerState.artist,
+        artworkUrl: playerState.artworkUrl,
+        isPlaying: playerState.isPlaying,
+        isSynced,
+      });
+    };
+
+    pushOverlayState();
+    const timerId = window.setInterval(pushOverlayState, 180);
+    return () => window.clearInterval(timerId);
+  }, [
+    lyricsData,
+    lyricsOverlayVisible,
+    playerState.artist,
+    playerState.artworkUrl,
+    playerState.isPlaying,
+    playerState.title,
+    playerState.videoId,
+  ]);
   const [relatedSections, setRelatedSections] = useState<BrowseSection[]>([]);
   const [relatedBrowseId, setRelatedBrowseId] = useState<string | null>(null);
   const playerVideoIdRef = useRef<string>("");
@@ -432,7 +788,15 @@ const App: React.FC = () => {
         showToast("Failed to delete playlist");
       } else if (tag === "home-more") {
         setIsLoadingMoreHome(false);
-      } else if (tag === "home" || tag === "library" || tag === "browse") {
+      } else if (tag === "lyrics") {
+        setIsLoadingLyrics(false);
+      } else if (
+        tag === "home" ||
+        tag === "library" ||
+        tag === "browse" ||
+        tag === "explore" ||
+        tag === "history"
+      ) {
         setIsBrowseLoading(false);
         setBrowseError(report.error);
       }
@@ -839,6 +1203,13 @@ const App: React.FC = () => {
         })
       );
 
+      keepListener(
+        await subscribeAudioLevels((levels) => {
+          if (!active) return;
+          setAudioLevels(levels);
+        })
+      );
+
       const snapshot = await fetchInitialAppSnapshot();
       if (active && snapshot) {
         if (!receivedState) {
@@ -931,7 +1302,7 @@ const App: React.FC = () => {
   }, [playerState.videoId]);
 
   useEffect(() => {
-    if (!isPlayerOpen) return;
+    if (!isPlayerOpen && !lyricsOverlayVisible) return;
     const videoId = playerState.videoId;
     const title = playerState.title.trim();
     const artist = playerState.artist.trim();
@@ -973,7 +1344,7 @@ const App: React.FC = () => {
       cancelled = true;
       if (!finished) setIsLoadingLyrics(false);
     };
-  }, [isPlayerOpen, playerState.videoId, playerState.title, playerState.artist, playerState.album, playerState.duration]);
+  }, [isPlayerOpen, lyricsOverlayVisible, playerState.videoId, playerState.title, playerState.artist, playerState.album, playerState.duration]);
 
   useEffect(() => {
     const justBecameReady = playerState.engineReady && !lastEngineReadyRef.current;
@@ -1195,17 +1566,54 @@ const App: React.FC = () => {
     [pinnedPlaylists]
   );
 
+  const smartMixes = useMemo<SmartMix[]>(
+    () => buildSmartMixes(listeningStats),
+    [listeningStats]
+  );
+
+  const handleOpenSmartMix = useCallback((mix: SmartMix) => {
+    setIsPlayerOpen(false);
+    setActiveTab("library");
+    setBrowseError(null);
+    setIsBrowseLoading(false);
+    const browseId = `offline-mix:${mix.id}`;
+    setDetailStack([
+      {
+        title: `${mix.title} (Offline)`,
+        browseId,
+        subtitle: `100% local • ${mix.description} • 0 requests sent to Google`,
+        artworkUrl: mix.tracks[0]?.artworkUrl ?? "",
+        playlistId: null,
+        sections: [
+          {
+            title: "Offline • Generated on this device",
+            items: smartMixToBrowseItems(mix),
+          },
+        ],
+      },
+    ]);
+  }, []);
+
   const librarySectionsWithPins = useMemo<BrowseSection[]>(() => {
-    if (pinnedPlaylists.length === 0) {
-      return librarySections;
+    const sections: BrowseSection[] = [];
+    if (pinnedPlaylists.length > 0) {
+      sections.push({ title: "Pinned Playlists", items: pinnedPlaylists });
     }
-    return [{ title: "Pinned Playlists", items: pinnedPlaylists }, ...librarySections];
-  }, [librarySections, pinnedPlaylists]);
+    if (smartMixes.length > 0) {
+      sections.push({
+        title: "Offline Mixes • Local Only",
+        items: smartMixes.map(smartMixToCard),
+      });
+    }
+    return [...sections, ...librarySections];
+  }, [librarySections, pinnedPlaylists, smartMixes]);
 
   const currentDetailPinItem = useMemo<BrowseCardItem | null>(() => {
     if (detailStack.length === 0) return null;
     const current = detailStack[detailStack.length - 1];
-    if (current.browseId.startsWith("section:")) return null;
+    if (current.browseId.startsWith("section:") || current.browseId.startsWith("offline-mix:")) {
+      return null;
+    }
     return {
       id: current.browseId,
       title: current.title,
@@ -1716,6 +2124,14 @@ const App: React.FC = () => {
     title: string,
     meta?: { subtitle?: string; artworkUrl?: string; playlistId?: string | null }
   ) => {
+    if (browseId.startsWith("offline-mix:")) {
+      const mixId = browseId.slice("offline-mix:".length);
+      const foundMix = smartMixes.find((entry) => entry.id === mixId);
+      if (foundMix) {
+        handleOpenSmartMix(foundMix);
+      }
+      return;
+    }
     const resolvedMeta = {
       title: title || "Collection",
       subtitle: meta?.subtitle || "Playlist",
@@ -1793,6 +2209,19 @@ const App: React.FC = () => {
         videoId: item.videoId,
         playlistId: item.playlistId ?? fallbackPlaylistId ?? undefined,
       });
+      return;
+    }
+
+    if (item.browseId?.startsWith("offline-mix:")) {
+      const mixId = item.browseId.slice("offline-mix:".length);
+      const foundMix = smartMixes.find((entry) => entry.id === mixId);
+      if (foundMix && foundMix.tracks[0]) {
+        awaitingFreshQueueRef.current = true;
+        sendYtmControl({
+          type: "playWatch",
+          videoId: foundMix.tracks[0].videoId,
+        });
+      }
       return;
     }
 
@@ -2070,7 +2499,18 @@ const App: React.FC = () => {
       }
     },
     onOpenSettings: () => setIsSettingsOpen(true),
-    isSuspended: isSettingsOpen,
+    isSuspended:
+      isSettingsOpen ||
+      isIsolationModalOpen ||
+      isAudioFxOpen ||
+      isStatsOpen ||
+      isCommandPaletteOpen ||
+      isLyricCardOpen ||
+      isNewPlaylistOpen ||
+      Boolean(deletePlaylistTarget) ||
+      Boolean(saveToPlaylistTarget) ||
+      Boolean(songMenuState) ||
+      Boolean(playlistMenuState),
   });
 
   const handleRequestLyrics = useCallback((browseId: string) => {
@@ -2136,6 +2576,135 @@ const App: React.FC = () => {
     handleSelectBrowseCard(item);
   };
 
+  const paletteActionsRef = useRef({
+    selectTab: handleSelectTab,
+    nextTrack: handleNextTrack,
+    previousTrack: handlePreviousTrack,
+    toggleShuffle: handleToggleShuffle,
+    toggleTaskbarBar: handleToggleTaskbarBar,
+    selectSleepTimer: handleSelectSleepTimer,
+    selectSidebarPlaylist: handleSelectSidebarPlaylist,
+    selectQueueItem: handleSelectQueueItem,
+  });
+  paletteActionsRef.current = {
+    selectTab: handleSelectTab,
+    nextTrack: handleNextTrack,
+    previousTrack: handlePreviousTrack,
+    toggleShuffle: handleToggleShuffle,
+    toggleTaskbarBar: handleToggleTaskbarBar,
+    selectSleepTimer: handleSelectSleepTimer,
+    selectSidebarPlaylist: handleSelectSidebarPlaylist,
+    selectQueueItem: handleSelectQueueItem,
+  };
+
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const items: PaletteCommand[] = [
+      { id: "nav-home", label: "Go to Home", category: "Navigate", onExecute: () => paletteActionsRef.current.selectTab("home") },
+      { id: "nav-explore", label: "Go to Explore", category: "Navigate", onExecute: () => paletteActionsRef.current.selectTab("explore") },
+      { id: "nav-search", label: "Go to Search", category: "Navigate", keywords: "find query", onExecute: () => { setIsPlayerOpen(false); setActiveTab("search"); setSearchFocusSignal((previous) => previous + 1); } },
+      { id: "nav-library", label: "Go to Library", category: "Navigate", onExecute: () => paletteActionsRef.current.selectTab("library") },
+      { id: "nav-history", label: "Go to History", category: "Navigate", onExecute: () => paletteActionsRef.current.selectTab("history") },
+      { id: "pb-play-pause", label: playerState.isPlaying ? "Pause playback" : "Resume playback", category: "Playback", keywords: "play pause toggle", onExecute: () => sendYtmControl({ type: "playPause" }) },
+      { id: "pb-next", label: "Next track", category: "Playback", keywords: "skip forward", onExecute: () => paletteActionsRef.current.nextTrack() },
+      { id: "pb-prev", label: "Previous track", category: "Playback", keywords: "back rewind", onExecute: () => paletteActionsRef.current.previousTrack() },
+      { id: "pb-mute", label: playerState.isMuted ? "Unmute audio" : "Mute audio", category: "Playback", onExecute: () => sendYtmControl({ type: "toggleMute" }) },
+      { id: "pb-shuffle", label: "Toggle Shuffle", category: "Playback", onExecute: () => paletteActionsRef.current.toggleShuffle() },
+      { id: "pb-repeat", label: "Cycle Repeat mode", category: "Playback", onExecute: () => sendYtmControl({ type: "toggleRepeat" }) },
+      { id: "pb-like", label: playerState.likeStatus === "LIKE" ? "Unlike current song" : "Like current song", category: "Playback", onExecute: () => sendYtmControl({ type: "like" }) },
+      { id: "pb-open-player", label: isPlayerOpen ? "Close Full Player" : "Open Full Player", category: "Playback", keywords: "now playing lyrics queue", onExecute: () => setIsPlayerOpen((previous) => !previous) },
+      { id: "tool-eq", label: "Open Equalizer & Audio FX", category: "Tools", keywords: "eq bass boost audio sound", onExecute: () => setIsAudioFxOpen(true) },
+      { id: "tool-stats", label: "Open Listening Stats", category: "Tools", keywords: "wrapped analytics streak heatmap", onExecute: () => { setListeningStats(statsRef.current); setIsStatsOpen(true); } },
+      { id: "tool-lyrics-overlay", label: lyricsOverlayVisible ? "Hide Floating Lyrics Overlay" : "Show Floating Lyrics Overlay", category: "Tools", keywords: "pip floating overlay desktop lyrics", onExecute: () => { void setLyricsOverlayVisible(!lyricsOverlayVisible).then(setLyricsOverlayVisibleState); } },
+      { id: "tool-lyrics-lock", label: lyricsOverlayConfig.clickThrough ? "Unlock Lyrics Overlay (disable click-through)" : "Lock Lyrics Overlay (enable click-through)", category: "Tools", keywords: "unlock lock click through overlay lyrics", onExecute: () => { void setLyricsOverlayClickThrough(!lyricsOverlayConfig.clickThrough); } },
+      { id: "tool-quick-launcher", label: "Open Quick Search Launcher (Alt+Space)", category: "Tools", keywords: "quick launcher search mini spotlight alt space", onExecute: () => { void toggleQuickLauncher(true); } },
+      { id: "tool-export-backup", label: "Export Local Backup (JSON)", category: "Tools", keywords: "backup export save settings stats offline json", onExecute: () => { try { const fileName = downloadLocalBackupFile(); showToast(`Saved ${fileName}`); } catch (_error) { showToast("Failed to export backup"); } } },
+      { id: "tool-lyric-card", label: "Share Lyric Card", category: "Tools", keywords: "export image card quote", onExecute: () => { if (lyricsData) { setLyricCardActiveIndex(0); setIsLyricCardOpen(true); } else { showToast("No lyrics loaded for this song"); } } },
+      { id: "tool-settings", label: "Open Settings", category: "Tools", keywords: "preferences discord tray theme hotkeys", onExecute: () => setIsSettingsOpen(true) },
+      { id: "tool-lock", label: "Open Audio Lock", category: "Tools", keywords: "media keys isolation", onExecute: () => setIsIsolationModalOpen(true) },
+      { id: "tool-new-playlist", label: "Create New Playlist", category: "Tools", onExecute: () => { setEditingPlaylist(null); setNewPlaylistSeedSong(null); setIsNewPlaylistOpen(true); } },
+      { id: "tool-theme", label: isDarkMode ? "Switch to Light Theme" : "Switch to Dark Theme", category: "Tools", onExecute: () => setSettings((previous) => ({ ...previous, themePreference: isDarkMode ? "light" : "dark" })) },
+      { id: "tool-taskbar", label: taskbarBarEnabled ? "Hide Taskbar Bar" : "Show Taskbar Bar", category: "Tools", onExecute: () => { void paletteActionsRef.current.toggleTaskbarBar(); } },
+      { id: "sleep-off", label: "Sleep Timer: Off", category: "Sleep", onExecute: () => paletteActionsRef.current.selectSleepTimer({ kind: "off" }) },
+      { id: "sleep-15", label: "Sleep Timer: 15 minutes", category: "Sleep", onExecute: () => paletteActionsRef.current.selectSleepTimer({ kind: "minutes", minutes: 15 }) },
+      { id: "sleep-30", label: "Sleep Timer: 30 minutes", category: "Sleep", onExecute: () => paletteActionsRef.current.selectSleepTimer({ kind: "minutes", minutes: 30 }) },
+      { id: "sleep-60", label: "Sleep Timer: 60 minutes", category: "Sleep", onExecute: () => paletteActionsRef.current.selectSleepTimer({ kind: "minutes", minutes: 60 }) },
+      { id: "sleep-end", label: "Sleep Timer: End of track", category: "Sleep", onExecute: () => paletteActionsRef.current.selectSleepTimer({ kind: "end_of_track" }) },
+    ];
+
+    for (const preset of EQ_PRESETS) {
+      items.push({
+        id: `eq-${preset.name}`,
+        label: `EQ Preset: ${preset.name}`,
+        category: "EQ",
+        keywords: "equalizer audio sound",
+        onExecute: () => {
+          setAudioFxSettings((previous) => ({
+            ...previous,
+            enabled: preset.name !== "Flat",
+            preset: preset.name,
+            bands: preset.bands.slice(),
+            bassBoost: preset.bassBoost,
+          }));
+          showToast(`EQ set to ${preset.name}`);
+        },
+      });
+    }
+
+    for (const mix of smartMixes) {
+      items.push({
+        id: `offline-mix-${mix.id}`,
+        label: mix.title,
+        subtitle: `Offline Mix • ${mix.tracks.length} tracks • Local only`,
+        category: "Offline",
+        keywords: "smart mix local offline playlist",
+        onExecute: () => handleOpenSmartMix(mix),
+      });
+    }
+
+    for (const playlist of sidebarPlaylists) {
+      items.push({
+        id: `pl-${playlist.browseId ?? playlist.id}`,
+        label: playlist.title,
+        subtitle: playlist.subtitle,
+        category: "Playlist",
+        onExecute: () => paletteActionsRef.current.selectSidebarPlaylist(playlist),
+      });
+    }
+
+    for (const queueItem of queueItems.slice(0, 60)) {
+      items.push({
+        id: `q-${queueItem.videoId}-${queueItem.index}`,
+        label: queueItem.title,
+        subtitle: queueItem.artist,
+        category: "Queue",
+        onExecute: () => {
+          paletteActionsRef.current.selectQueueItem(queueItem);
+          setIsPlayerOpen(true);
+        },
+      });
+    }
+
+    return items;
+  }, [
+    handleSelectQueueItem,
+    handleOpenSmartMix,
+    isDarkMode,
+    isPlayerOpen,
+    lyricsData,
+    lyricsOverlayConfig.clickThrough,
+    lyricsOverlayVisible,
+    playerState.isMuted,
+    playerState.isPlaying,
+    playerState.likeStatus,
+    queueItems,
+    showToast,
+    sidebarPlaylists,
+    smartMixes,
+    taskbarBarEnabled,
+  ]);
+
+  const isAudioFxActive = audioFxSettings.enabled;
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface text-on-surface">
       <TitleBar
@@ -2171,6 +2740,12 @@ const App: React.FC = () => {
         onToggleTaskbarBar={handleToggleTaskbarBar}
         audioIsolation={audioIsolation}
         onOpenAudioIsolation={() => setIsIsolationModalOpen(true)}
+        onOpenAudioFx={() => setIsAudioFxOpen(true)}
+        onOpenStats={() => {
+          setListeningStats(statsRef.current);
+          setIsStatsOpen(true);
+        }}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -2598,6 +3173,22 @@ const App: React.FC = () => {
                     sleepTimerLabel={sleepCountdownLabel}
                     onSelectSleepTimer={handleSelectSleepTimer}
                     onSelectPlaybackRate={(rate) => sendYtmControl({ type: "setPlaybackRate", rate })}
+                    onOpenAudioFx={() => setIsAudioFxOpen(true)}
+                    isAudioFxActive={isAudioFxActive}
+                    onOpenLyricCard={(activeIndex) => {
+                      setLyricCardActiveIndex(activeIndex);
+                      setIsLyricCardOpen(true);
+                    }}
+                    lyricsOverlayVisible={lyricsOverlayVisible}
+                    lyricsOverlayClickThrough={lyricsOverlayConfig.clickThrough}
+                    onToggleLyricsOverlay={() => {
+                      void setLyricsOverlayVisible(!lyricsOverlayVisible).then(
+                        setLyricsOverlayVisibleState
+                      );
+                    }}
+                    onToggleLyricsOverlayLock={() => {
+                      void setLyricsOverlayClickThrough(!lyricsOverlayConfig.clickThrough);
+                    }}
                     onSelectRelatedItem={(item) => {
                       if (item.videoId) {
                         awaitingFreshQueueRef.current = true;
@@ -2644,11 +3235,87 @@ const App: React.FC = () => {
         <SettingsModal
           settings={settings}
           taskbarBarEnabled={taskbarBarEnabled}
+          lyricsOverlayVisible={lyricsOverlayVisible}
+          lyricsOverlayConfig={lyricsOverlayConfig}
+          customHotkeys={customHotkeys}
+          customHotkeyStatuses={customHotkeyStatuses}
           onChangeSettings={setSettings}
           onToggleTaskbarBar={handleToggleTaskbarBar}
+          onToggleLyricsOverlay={() => {
+            void setLyricsOverlayVisible(!lyricsOverlayVisible).then(
+              setLyricsOverlayVisibleState
+            );
+          }}
+          onChangeLyricsOverlayConfig={setLyricsOverlayConfig}
+          onChangeCustomHotkeys={setCustomHotkeys}
+          onBackupRestored={(restoredCount) => {
+            const restoredStats = readListeningStats();
+            statsRef.current = restoredStats;
+            setSettings(readAppSettings());
+            setAudioFxSettings(readAudioFxSettings());
+            setLyricsOverlayConfig(readLyricsOverlayConfig());
+            setCustomHotkeys(readCustomHotkeys());
+            setListeningStats(restoredStats);
+            setPinnedPlaylists(readInitialPinnedPlaylists());
+            showToast(`Restored ${restoredCount} local settings groups`);
+          }}
           onClose={() => setIsSettingsOpen(false)}
         />
       ) : null}
+
+      <LyricCardModal
+        isOpen={isLyricCardOpen}
+        title={playerState.title}
+        artist={playerState.artist}
+        artworkUrl={playerState.artworkUrl}
+        lyricsData={lyricsData}
+        initialActiveIndex={lyricCardActiveIndex}
+        onClose={() => setIsLyricCardOpen(false)}
+      />
+
+      {isAudioFxOpen ? (
+        <AudioFxModal
+          settings={audioFxSettings}
+          onChange={setAudioFxSettings}
+          onClose={() => setIsAudioFxOpen(false)}
+        />
+      ) : null}
+
+      {isStatsOpen ? (
+        <StatsModal
+          stats={listeningStats}
+          onPlayTrack={(videoId) => {
+            awaitingFreshQueueRef.current = true;
+            sendYtmControl({ type: "playWatch", videoId });
+            setIsPlayerOpen(true);
+          }}
+          onOpenMix={handleOpenSmartMix}
+          onSearchArtist={(artistName) => {
+            setIsPlayerOpen(false);
+            setActiveTab("search");
+            handleSearch(artistName);
+          }}
+          onResetStats={() => {
+            const empty = resetListeningStats();
+            statsRef.current = empty;
+            statsDirtyRef.current = false;
+            setListeningStats(empty);
+            showToast("Listening stats reset");
+          }}
+          onClose={() => setIsStatsOpen(false)}
+        />
+      ) : null}
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        commands={paletteCommands}
+        onSearchYouTubeMusic={(query) => {
+          setIsPlayerOpen(false);
+          setActiveTab("search");
+          handleSearch(query);
+        }}
+        onClose={() => setIsCommandPaletteOpen(false)}
+      />
 
       <SongContextMenu
         menuState={songMenuState}

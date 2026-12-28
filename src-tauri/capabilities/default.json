@@ -5,7 +5,9 @@
   "windows": [
     "main",
     "widget",
-    "taskbar-bar"
+    "taskbar-bar",
+    "lyrics-overlay",
+    "quick-launcher"
   ],
   "permissions": [
     "core:default",
@@ -31,6 +33,13 @@
     "allow-taskbar-bar-toggle",
     "allow-media-keys-set-enabled",
     "allow-media-keys-rebind",
+    "allow-custom-hotkeys-apply",
+    "allow-lyrics-overlay-set-visible",
+    "allow-lyrics-overlay-set-click-through",
+    "allow-lyrics-overlay-publish-state",
+    "allow-lyrics-overlay-publish-config",
+    "allow-quick-launcher-toggle",
+    "allow-quick-launcher-hide",
     "allow-open-in-browser",
     "allow-app-settings-apply"
   ]

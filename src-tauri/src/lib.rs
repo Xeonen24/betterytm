@@ -6,9 +6,10 @@ mod taskbar;
 mod taskbar_dock;
 mod webview_memory;
 
-use media_keys::AudioIsolationStatus;
+use media_keys::{AudioIsolationStatus, CustomHotkeyBinding, CustomHotkeyStatus};
+use serde::{Deserialize, Serialize};
 use state::{AppSnapshot, AppState, InnertubeReport, PlayerState, WidgetMode, YtmControlAction};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -27,10 +28,39 @@ const YTM_WINDOW_LABEL: &str = "ytm";
 const MAIN_WINDOW_LABEL: &str = "main";
 const WIDGET_WINDOW_LABEL: &str = "widget";
 const TASKBAR_BAR_WINDOW_LABEL: &str = "taskbar-bar";
+const LYRICS_OVERLAY_WINDOW_LABEL: &str = "lyrics-overlay";
+const QUICK_LAUNCHER_WINDOW_LABEL: &str = "quick-launcher";
 const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static HOVER_GEN: AtomicU64 = AtomicU64::new(0);
 static HOVER_PINNED: AtomicBool = AtomicBool::new(false);
+static LYRICS_OVERLAY_POSITIONED: AtomicBool = AtomicBool::new(false);
+static LYRICS_OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
+static LYRICS_OVERLAY_HOVER_UNLOCK: AtomicBool = AtomicBool::new(false);
+static LYRICS_OVERLAY_OUTSIDE_TICKS: AtomicU8 = AtomicU8::new(0);
+static QUICK_LAUNCHER_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsOverlayPayload {
+  pub active_line: String,
+  pub next_line: String,
+  pub line_progress: f32,
+  pub title: String,
+  pub artist: String,
+  pub artwork_url: String,
+  pub is_playing: bool,
+  pub is_synced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsOverlayConfig {
+  pub variant: String,
+  pub opacity: f32,
+  pub fade_when_paused: bool,
+  pub click_through: bool,
+}
 
 fn eval_ytm_action(app: &AppHandle, action: &YtmControlAction) -> Result<(), String> {
   let ytm_window = app
@@ -44,11 +74,11 @@ fn eval_ytm_action(app: &AppHandle, action: &YtmControlAction) -> Result<(), Str
     .map_err(|error| format!("Failed to execute control in ytm window: {error}"))
 }
 
-fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
+fn dispatch_value_ytm_action(app: &AppHandle, action_type: &str, volume: Option<f64>, seconds: Option<f64>) {
   let action = YtmControlAction {
     action_type: action_type.to_string(),
-    seconds: None,
-    volume: None,
+    seconds,
+    volume,
     video_id: None,
     playlist_id: None,
     params: None,
@@ -64,9 +94,109 @@ fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
     before_set_video_id: None,
     channel_id: None,
     rate: None,
+    enabled: None,
+    bands: None,
+    bass_boost: None,
   };
   if let Err(error) = eval_ytm_action(app, &action) {
     log::warn!("Failed to dispatch {action_type}: {error}");
+  }
+}
+
+fn dispatch_simple_ytm_action(app: &AppHandle, action_type: &str) {
+  dispatch_value_ytm_action(app, action_type, None, None);
+}
+
+fn toggle_lyrics_overlay_window(app: &AppHandle, explicit_visible: Option<bool>) -> Result<bool, String> {
+  let overlay = app
+    .get_webview_window(LYRICS_OVERLAY_WINDOW_LABEL)
+    .ok_or_else(|| "Lyrics overlay window not found".to_string())?;
+  let currently_visible = overlay.is_visible().unwrap_or(false);
+  let next_visible = explicit_visible.unwrap_or(!currently_visible);
+
+  if next_visible {
+    taskbar_dock::configure_overlay_styles(&overlay, true);
+    if !LYRICS_OVERLAY_POSITIONED.swap(true, Ordering::Relaxed) {
+      if !taskbar_dock::position_overlay_above_taskbar(&overlay) {
+        let _ = overlay.move_window_constrained(Position::BottomCenter);
+      }
+    }
+    overlay
+      .show()
+      .map_err(|error| format!("Failed to show lyrics overlay: {error}"))?;
+    taskbar_dock::keep_overlay_topmost(&overlay);
+  } else {
+    let _ = overlay.hide();
+  }
+
+  let _ = app.emit_to(MAIN_WINDOW_LABEL, "lyrics-overlay-visible", next_visible);
+  Ok(next_visible)
+}
+
+fn toggle_quick_launcher_window(app: &AppHandle, explicit_visible: Option<bool>) -> Result<bool, String> {
+  let launcher = app
+    .get_webview_window(QUICK_LAUNCHER_WINDOW_LABEL)
+    .ok_or_else(|| "Quick launcher window not found".to_string())?;
+  let currently_visible = launcher.is_visible().unwrap_or(false);
+  let next_visible = explicit_visible.unwrap_or(!currently_visible);
+
+  QUICK_LAUNCHER_VISIBLE.store(next_visible, Ordering::Relaxed);
+  if next_visible {
+    let _ = launcher.center();
+    launcher
+      .show()
+      .map_err(|error| format!("Failed to show quick launcher: {error}"))?;
+    let _ = launcher.set_focus();
+    let _ = app.emit_to(QUICK_LAUNCHER_WINDOW_LABEL, "quick-launcher-opened", true);
+  } else {
+    let _ = launcher.hide();
+  }
+  Ok(next_visible)
+}
+
+fn dispatch_custom_hotkey_action(app: &AppHandle, action: &str) {
+  match action {
+    "playPause" | "next" | "previous" | "like" | "toggleMute" => {
+      dispatch_simple_ytm_action(app, action);
+    }
+    "toggleLauncher" => {
+      let _ = toggle_quick_launcher_window(app, None);
+    }
+    "volumeUp" | "volumeDown" => {
+      let delta = if action == "volumeUp" { 0.05 } else { -0.05 };
+      let next_volume = app
+        .try_state::<Mutex<AppState>>()
+        .and_then(|state| {
+          state
+            .lock()
+            .ok()
+            .map(|guard| (guard.player_state.volume + delta).clamp(0.0, 1.0))
+        })
+        .unwrap_or(1.0);
+      dispatch_value_ytm_action(app, "setVolume", Some(next_volume), None);
+    }
+    "seekForward" | "seekBackward" => {
+      let delta = if action == "seekForward" { 10.0 } else { -10.0 };
+      let next_seconds = app
+        .try_state::<Mutex<AppState>>()
+        .and_then(|state| {
+          state.lock().ok().map(|guard| {
+            let current = guard.player_state.current_time;
+            let max_time = if guard.player_state.duration > 0.0 {
+              guard.player_state.duration
+            } else {
+              current + delta
+            };
+            (current + delta).clamp(0.0, max_time)
+          })
+        })
+        .unwrap_or(0.0);
+      dispatch_value_ytm_action(app, "seek", None, Some(next_seconds));
+    }
+    "toggleLyricsOverlay" => {
+      let _ = toggle_lyrics_overlay_window(app, None);
+    }
+    _ => {}
   }
 }
 
@@ -215,7 +345,6 @@ fn ytm_report_state(
   if should_auto_hide_signin {
     if let Some(ytm_window) = app.get_webview_window(YTM_WINDOW_LABEL) {
       let _ = ytm_window.hide();
-      webview_memory::set_low_memory(&ytm_window, true);
     }
     let _ = app.emit_to(MAIN_WINDOW_LABEL, "ytm-window-visibility", false);
   }
@@ -249,6 +378,9 @@ fn ytm_report_state(
     .map_err(|error| format!("Failed to emit ytm-state to main: {error}"))?;
   let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-state", &state);
   let _ = app.emit_to(TASKBAR_BAR_WINDOW_LABEL, "ytm-state", &state);
+  if QUICK_LAUNCHER_VISIBLE.load(Ordering::Relaxed) {
+    let _ = app.emit_to(QUICK_LAUNCHER_WINDOW_LABEL, "ytm-state", &state);
+  }
   Ok(())
 }
 
@@ -276,6 +408,11 @@ fn ytm_report_innertube(
   if report.endpoint == "next" {
     let _ = app.emit_to(WIDGET_WINDOW_LABEL, "ytm-innertube", &report);
   }
+  if QUICK_LAUNCHER_VISIBLE.load(Ordering::Relaxed)
+    && matches!(report.request_tag.as_str(), "search" | "search-suggestions" | "next")
+  {
+    let _ = app.emit_to(QUICK_LAUNCHER_WINDOW_LABEL, "ytm-innertube", &report);
+  }
   let emit_result = app.emit_to(MAIN_WINDOW_LABEL, "ytm-innertube", &report);
   if report.error.is_none() && !skip_cache {
     let is_next_continuation = report.request_tag == "next"
@@ -294,6 +431,25 @@ fn ytm_report_innertube(
     }
   }
   emit_result.map_err(|error| format!("Failed to emit ytm-innertube: {error}"))
+}
+
+#[tauri::command]
+fn ytm_report_audio_levels(
+  webview: WebviewWindow,
+  app: AppHandle,
+  levels: Vec<f32>,
+) -> Result<(), String> {
+  if webview.label() != YTM_WINDOW_LABEL {
+    return Err("Audio levels are locked to the YTM engine webview".to_string());
+  }
+  let clamped: Vec<f32> = levels
+    .into_iter()
+    .take(32)
+    .map(|value| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 })
+    .collect();
+  app
+    .emit_to(MAIN_WINDOW_LABEL, "ytm-audio-levels", &clamped)
+    .map_err(|error| format!("Failed to emit ytm-audio-levels: {error}"))
 }
 
 #[tauri::command]
@@ -327,7 +483,6 @@ fn ytm_toggle_window(
     .map_err(|error| format!("Failed to read visibility: {error}"))?;
   let next_visible = visible.unwrap_or(!currently_visible);
 
-  webview_memory::set_low_memory(&ytm_window, !next_visible);
   if next_visible {
     let _ = ytm_window.set_size(Size::Logical(LogicalSize::new(520.0, 680.0)));
     let _ = ytm_window.center();
@@ -591,6 +746,121 @@ fn media_keys_rebind(app: AppHandle) -> Result<AudioIsolationStatus, String> {
   Ok(update_audio_isolation_media_keys(&app, status))
 }
 
+#[tauri::command]
+fn custom_hotkeys_apply(
+  app: AppHandle,
+  bindings: Vec<CustomHotkeyBinding>,
+) -> Result<Vec<CustomHotkeyStatus>, String> {
+  Ok(media_keys::apply_custom_hotkeys(&app, bindings))
+}
+
+#[tauri::command]
+fn lyrics_overlay_set_visible(app: AppHandle, visible: Option<bool>) -> Result<bool, String> {
+  toggle_lyrics_overlay_window(&app, visible)
+}
+
+#[tauri::command]
+fn lyrics_overlay_set_click_through(app: AppHandle, enabled: bool) -> Result<bool, String> {
+  let overlay = app
+    .get_webview_window(LYRICS_OVERLAY_WINDOW_LABEL)
+    .ok_or_else(|| "Lyrics overlay window not found".to_string())?;
+  overlay
+    .set_ignore_cursor_events(enabled)
+    .map_err(|error| format!("Failed to update click-through mode: {error}"))?;
+  LYRICS_OVERLAY_CLICK_THROUGH.store(enabled, Ordering::Relaxed);
+  if !enabled {
+    LYRICS_OVERLAY_HOVER_UNLOCK.store(false, Ordering::Relaxed);
+    let _ = app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-hover-unlock", false);
+  }
+  let _ = app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-click-through", enabled);
+  let _ = app.emit_to(MAIN_WINDOW_LABEL, "lyrics-overlay-click-through", enabled);
+  Ok(enabled)
+}
+
+fn start_lyrics_unlock_hotspot_watcher(app: AppHandle) {
+  thread::spawn(move || {
+    loop {
+      thread::sleep(Duration::from_millis(120));
+      if !LYRICS_OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+        if LYRICS_OVERLAY_HOVER_UNLOCK.swap(false, Ordering::Relaxed) {
+          let _ = app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-hover-unlock", false);
+        }
+        LYRICS_OVERLAY_OUTSIDE_TICKS.store(0, Ordering::Relaxed);
+        continue;
+      }
+
+      let target_app = app.clone();
+      let _ = app.run_on_main_thread(move || {
+        if !LYRICS_OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+          return;
+        }
+        let Some(overlay) = target_app.get_webview_window(LYRICS_OVERLAY_WINDOW_LABEL) else {
+          return;
+        };
+        let in_hotspot = taskbar_dock::is_cursor_in_overlay_unlock_hotspot(&overlay);
+        let currently_hover = LYRICS_OVERLAY_HOVER_UNLOCK.load(Ordering::Relaxed);
+        if in_hotspot {
+          LYRICS_OVERLAY_OUTSIDE_TICKS.store(0, Ordering::Relaxed);
+          if !currently_hover {
+            LYRICS_OVERLAY_HOVER_UNLOCK.store(true, Ordering::Relaxed);
+            let _ = overlay.set_ignore_cursor_events(false);
+            let _ = target_app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-hover-unlock", true);
+          }
+        } else if currently_hover {
+          let ticks = LYRICS_OVERLAY_OUTSIDE_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+          if ticks >= 2 {
+            LYRICS_OVERLAY_OUTSIDE_TICKS.store(0, Ordering::Relaxed);
+            LYRICS_OVERLAY_HOVER_UNLOCK.store(false, Ordering::Relaxed);
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = target_app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-hover-unlock", false);
+          }
+        }
+      });
+    }
+  });
+}
+
+#[tauri::command]
+fn lyrics_overlay_publish_state(app: AppHandle, payload: LyricsOverlayPayload) -> Result<(), String> {
+  let _ = app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-state", &payload);
+  Ok(())
+}
+
+#[tauri::command]
+fn lyrics_overlay_publish_config(app: AppHandle, config: LyricsOverlayConfig) -> Result<(), String> {
+  LYRICS_OVERLAY_CLICK_THROUGH.store(config.click_through, Ordering::Relaxed);
+  if let Some(overlay) = app.get_webview_window(LYRICS_OVERLAY_WINDOW_LABEL) {
+    let _ = overlay.set_ignore_cursor_events(config.click_through);
+  }
+  let _ = app.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-config", &config);
+  Ok(())
+}
+
+#[tauri::command]
+fn quick_launcher_toggle(app: AppHandle, visible: Option<bool>) -> Result<bool, String> {
+  toggle_quick_launcher_window(&app, visible)
+}
+
+#[tauri::command]
+fn quick_launcher_hide(app: AppHandle) -> Result<(), String> {
+  toggle_quick_launcher_window(&app, Some(false))?;
+  Ok(())
+}
+
+fn configure_quick_launcher_window(app: &AppHandle) {
+  let Some(launcher) = app.get_webview_window(QUICK_LAUNCHER_WINDOW_LABEL) else {
+    return;
+  };
+  let app_handle = app.clone();
+  launcher.on_window_event(move |event| {
+    if let WindowEvent::Focused(false) = event {
+      if QUICK_LAUNCHER_VISIBLE.load(Ordering::Relaxed) {
+        let _ = toggle_quick_launcher_window(&app_handle, Some(false));
+      }
+    }
+  });
+}
+
 fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
   let data_dir = app.path().app_local_data_dir()?.join("ytm-profile");
   let _ = std::fs::create_dir_all(&data_dir);
@@ -607,7 +877,7 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
     .skip_taskbar(true)
     .user_agent(CHROME_USER_AGENT)
     .data_directory(data_dir)
-    .additional_browser_args("--renderer-process-limit=1 --disable-extensions --disable-background-networking --autoplay-policy=no-user-gesture-required --js-flags=--max-old-space-size=256")
+    .additional_browser_args("--disable-extensions --disable-background-networking --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required --js-flags=--max-old-space-size=256")
     .initialization_script(include_str!("ytm_bridge.js"))
     .on_navigation(|url| matches!(url.scheme(), "https" | "about"))
     .on_page_load(|window, payload| {
@@ -615,7 +885,8 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
       let _ = window.set_title(&format!("Sign In — {host}"));
     })
     .build()?;
-  webview_memory::set_low_memory(&ytm_window, true);
+  // Keep engine out of LOW memory mode so hidden idle timers and session rotation never stall
+  webview_memory::install_process_recovery(app, &ytm_window);
 
   let app_handle = app.clone();
   ytm_window.on_window_event(move |event| {
@@ -623,7 +894,6 @@ fn spawn_ytm_window(app: &AppHandle) -> tauri::Result<()> {
       api.prevent_close();
       if let Some(window) = app_handle.get_webview_window(YTM_WINDOW_LABEL) {
         let _ = window.hide();
-        webview_memory::set_low_memory(&window, true);
         ensure_ytm_on_music_home(&window);
       }
       if let Some(state_handle) = app_handle.try_state::<Mutex<AppState>>() {
@@ -672,6 +942,27 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     true,
     None::<&str>,
   )?;
+  let toggle_lyrics_overlay_item = MenuItem::with_id(
+    app,
+    "toggle-lyrics-overlay",
+    "Toggle Lyrics Overlay",
+    true,
+    None::<&str>,
+  )?;
+  let toggle_lyrics_lock_item = MenuItem::with_id(
+    app,
+    "toggle-lyrics-lock",
+    "Lock / Unlock Lyrics Overlay",
+    true,
+    None::<&str>,
+  )?;
+  let toggle_launcher_item = MenuItem::with_id(
+    app,
+    "toggle-quick-launcher",
+    "Quick Search (Alt+Space)",
+    true,
+    None::<&str>,
+  )?;
   let toggle_media_keys_item = MenuItem::with_id(
     app,
     "toggle-media-keys",
@@ -690,7 +981,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     app,
     &[
       &show_main_item,
+      &toggle_launcher_item,
       &toggle_taskbar_bar_item,
+      &toggle_lyrics_overlay_item,
+      &toggle_lyrics_lock_item,
       &toggle_media_keys_item,
       &play_pause_item,
       &next_item,
@@ -709,10 +1003,25 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
           log::warn!("{error}");
         }
       }
+      "toggle-quick-launcher" => {
+        let _ = toggle_quick_launcher_window(app_handle, None);
+      }
       "toggle-taskbar-bar" => {
         let next = !taskbar_dock::is_dock_enabled();
         let applied = taskbar_dock::set_dock_enabled(app_handle, next);
         let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "taskbar-bar-enabled", applied);
+      }
+      "toggle-lyrics-overlay" => {
+        let _ = toggle_lyrics_overlay_window(app_handle, None);
+      }
+      "toggle-lyrics-lock" => {
+        let next_locked = !LYRICS_OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed);
+        LYRICS_OVERLAY_CLICK_THROUGH.store(next_locked, Ordering::Relaxed);
+        if let Some(overlay) = app_handle.get_webview_window(LYRICS_OVERLAY_WINDOW_LABEL) {
+          let _ = overlay.set_ignore_cursor_events(next_locked);
+        }
+        let _ = app_handle.emit_to(LYRICS_OVERLAY_WINDOW_LABEL, "lyrics-overlay-click-through", next_locked);
+        let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "lyrics-overlay-click-through", next_locked);
       }
       "toggle-media-keys" => {
         let currently_enabled = app_handle
@@ -730,6 +1039,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
       "next-track" => dispatch_simple_ytm_action(app_handle, "next"),
       "prev-track" => dispatch_simple_ytm_action(app_handle, "previous"),
       "quit" => {
+        media_keys::unregister_quick_launcher(app_handle);
+        media_keys::unregister_custom_hotkeys(app_handle);
         let _ = media_keys::unregister_all(app_handle);
         lockscreen::publish_offline_state();
         app_handle.exit(0);
@@ -791,12 +1102,53 @@ fn setup_taskbar_listeners(app: &AppHandle) {
   });
 }
 
+#[cfg(target_os = "windows")]
+fn migrate_legacy_ui_local_storage() {
+  let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
+    return;
+  };
+  let base = std::path::PathBuf::from(local_app_data);
+  let legacy_dir = base
+    .join("main")
+    .join("main-profile")
+    .join("EBWebView")
+    .join("Default")
+    .join("Local Storage")
+    .join("leveldb");
+  let target_dir = base
+    .join("com.betterytm.app")
+    .join("EBWebView")
+    .join("Default")
+    .join("Local Storage")
+    .join("leveldb");
+  if !legacy_dir.is_dir() || target_dir.exists() {
+    return;
+  }
+  if std::fs::create_dir_all(&target_dir).is_err() {
+    return;
+  }
+  if let Ok(entries) = std::fs::read_dir(&legacy_dir) {
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if path.is_file() {
+        let dest = target_dir.join(entry.file_name());
+        let _ = std::fs::copy(&path, &dest);
+      }
+    }
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn migrate_legacy_ui_local_storage() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  migrate_legacy_ui_local_storage();
   let play_pause_shortcut = media_keys::play_pause_shortcut();
   let next_shortcut = media_keys::next_shortcut();
   let prev_shortcut = media_keys::previous_shortcut();
   let stop_shortcut = media_keys::stop_shortcut();
+  let launcher_shortcut = media_keys::quick_launcher_shortcut();
 
   tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _arguments, _directory| {
@@ -818,6 +1170,10 @@ pub fn run() {
             dispatch_simple_ytm_action(app, "previous");
           } else if *shortcut == stop_shortcut {
             dispatch_simple_ytm_action(app, "pause");
+          } else if *shortcut == launcher_shortcut {
+            let _ = toggle_quick_launcher_window(app, None);
+          } else if let Some(custom_action) = media_keys::lookup_custom_action(shortcut) {
+            dispatch_custom_hotkey_action(app, &custom_action);
           }
         })
         .build(),
@@ -826,6 +1182,7 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       ytm_report_state,
       ytm_report_innertube,
+      ytm_report_audio_levels,
       ytm_control,
       ytm_toggle_window,
       ytm_get_state,
@@ -839,6 +1196,13 @@ pub fn run() {
       taskbar_bar_toggle,
       media_keys_set_enabled,
       media_keys_rebind,
+      custom_hotkeys_apply,
+      lyrics_overlay_set_visible,
+      lyrics_overlay_set_click_through,
+      lyrics_overlay_publish_state,
+      lyrics_overlay_publish_config,
+      quick_launcher_toggle,
+      quick_launcher_hide,
       open_in_browser,
       app_settings_apply,
     ])
@@ -854,6 +1218,7 @@ pub fn run() {
       discord_presence::start();
       spawn_ytm_window(app.handle())?;
       configure_widget_window(app.handle());
+      configure_quick_launcher_window(app.handle());
       if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let app_for_main = app.handle().clone();
         let is_low_memory = AtomicBool::new(false);
@@ -891,8 +1256,10 @@ pub fn run() {
         taskbar_dock::configure_overlay_styles(&bar_window, true);
       }
       taskbar_dock::start_dock_sync_loop(app.handle().clone());
+      start_lyrics_unlock_hotspot_watcher(app.handle().clone());
       setup_tray(app.handle())?;
       setup_global_media_keys(app.handle());
+      let _ = media_keys::register_quick_launcher(app.handle());
       setup_taskbar_listeners(app.handle());
       lockscreen::publish_player_state(&PlayerState::default());
       lockscreen::start_command_listener(app.handle().clone(), |app_handle, action| match action {
@@ -914,6 +1281,8 @@ pub fn run() {
         let app_handle = app.handle().clone();
         main_window.on_window_event(move |event| {
           if let WindowEvent::Destroyed = event {
+            media_keys::unregister_quick_launcher(&app_handle);
+            media_keys::unregister_custom_hotkeys(&app_handle);
             let _ = media_keys::unregister_all(&app_handle);
             lockscreen::publish_offline_state();
             app_handle.exit(0);

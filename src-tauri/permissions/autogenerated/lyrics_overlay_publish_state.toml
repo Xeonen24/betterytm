@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lyrics-overlay-publish-state"
+description = "Enables the lyrics_overlay_publish_state command without any pre-configured scope."
+commands.allow = ["lyrics_overlay_publish_state"]
+
+[[permission]]
+identifier = "deny-lyrics-overlay-publish-state"
+description = "Denies the lyrics_overlay_publish_state command without any pre-configured scope."
+commands.deny = ["lyrics_overlay_publish_state"]

@@ -137,6 +137,8 @@ export interface YtmControlAction {
     | "seek"
     | "setVolume"
     | "setPlaybackRate"
+    | "setAudioFx"
+    | "setVisualizerEnabled"
     | "toggleMute"
     | "toggleRepeat"
     | "toggleShuffle"
@@ -185,6 +187,9 @@ export interface YtmControlAction {
   beforeSetVideoId?: string;
   channelId?: string;
   rate?: number;
+  enabled?: boolean;
+  bands?: number[];
+  bassBoost?: number;
 }
 
 export interface DynamicPaletteTokens {
